@@ -1370,23 +1370,45 @@ public class CPHInline
         return ReadSecretFile(path);
     }
 
+    private static bool ResolveProtectedDataTypes(out Type pdType, out Type scopeType)
+    {
+        const string sysSec = "System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a";
+        pdType = Type.GetType("System.Security.Cryptography.ProtectedData, " + sysSec, false)
+            ?? Type.GetType("System.Security.Cryptography.ProtectedData, System.Security.Cryptography.ProtectedData", false);
+        scopeType = Type.GetType("System.Security.Cryptography.DataProtectionScope, " + sysSec, false)
+            ?? Type.GetType("System.Security.Cryptography.DataProtectionScope, System.Security.Cryptography.ProtectedData", false);
+        if (pdType == null || scopeType == null)
+        {
+            try
+            {
+                Assembly asm = Assembly.Load(sysSec);
+                if (asm != null)
+                {
+                    pdType = asm.GetType("System.Security.Cryptography.ProtectedData", false);
+                    scopeType = asm.GetType("System.Security.Cryptography.DataProtectionScope", false);
+                }
+            }
+            catch { }
+        }
+        return pdType != null && scopeType != null;
+    }
+
+    // Fail-closed: returns "" if DPAPI is unavailable. NEVER falls back to plaintext.
     private static string ProtectSecretDpapi(string plain)
     {
         if (string.IsNullOrEmpty(plain)) return "";
         try
         {
-            Type pdType = Type.GetType("System.Security.Cryptography.ProtectedData, System.Security");
-            Type scopeType = Type.GetType("System.Security.Cryptography.DataProtectionScope, System.Security");
-            if (pdType != null && scopeType != null)
-            {
-                MethodInfo m = pdType.GetMethod("Protect", new Type[] { typeof(byte[]), typeof(byte[]), scopeType });
-                object currentUser = Enum.Parse(scopeType, "CurrentUser");
-                byte[] enc = (byte[])m.Invoke(null, new object[] { Encoding.UTF8.GetBytes(plain), null, currentUser });
-                return SecretDpapiPrefix + Convert.ToBase64String(enc);
-            }
+            if (!ResolveProtectedDataTypes(out Type pdType, out Type scopeType)) return "";
+            MethodInfo m = pdType.GetMethod("Protect", new Type[] { typeof(byte[]), typeof(byte[]), scopeType });
+            if (m == null) return "";
+            object currentUser = Enum.Parse(scopeType, "CurrentUser");
+            byte[] enc = (byte[])m.Invoke(null, new object[] { Encoding.UTF8.GetBytes(plain), null, currentUser });
+            if (enc == null || enc.Length == 0) return "";
+            return SecretDpapiPrefix + Convert.ToBase64String(enc);
         }
         catch { }
-        return plain;
+        return "";
     }
 
     private static string UnprotectSecretDpapi(string stored, out bool wasPlaintext)
@@ -1403,9 +1425,7 @@ public class CPHInline
         {
             string b64 = trimmed.Substring(SecretDpapiPrefix.Length).Trim();
             byte[] enc = Convert.FromBase64String(b64);
-            Type pdType = Type.GetType("System.Security.Cryptography.ProtectedData, System.Security");
-            Type scopeType = Type.GetType("System.Security.Cryptography.DataProtectionScope, System.Security");
-            if (pdType != null && scopeType != null)
+            if (ResolveProtectedDataTypes(out Type pdType, out Type scopeType))
             {
                 MethodInfo m = pdType.GetMethod("Unprotect", new Type[] { typeof(byte[]), typeof(byte[]), scopeType });
                 object currentUser = Enum.Parse(scopeType, "CurrentUser");
@@ -1427,6 +1447,7 @@ public class CPHInline
             string plain = UnprotectSecretDpapi(raw, out bool wasPlain);
             if (wasPlain && !string.IsNullOrEmpty(plain))
             {
+                // Auto-migrate legacy plaintext file to DPAPI (only overwrites if encryption succeeds)
                 try { SaveSecretFile(path, plain); } catch { }
             }
             return plain;
@@ -1436,8 +1457,10 @@ public class CPHInline
 
     private static void SaveSecretFile(string path, string plainSecret)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
         string payload = ProtectSecretDpapi((plainSecret ?? "").Trim());
+        if (string.IsNullOrEmpty(payload) || !payload.StartsWith(SecretDpapiPrefix, StringComparison.Ordinal))
+            throw new InvalidOperationException("DPAPI-Verschlüsselung nicht verfügbar – Token wurde NICHT gespeichert.");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
         AtomicWriteUtf8(path, payload);
     }
 
@@ -3647,7 +3670,16 @@ public class CPHInline
             {
                 string raw = (pwdGitHubToken.Password ?? "").Trim();
                 if (string.IsNullOrEmpty(raw)) return;
-                SaveSecretFile(Path.Combine(GetPluginDataDir(GitHubRepoName), GitHubTokenFileName), raw);
+                try
+                {
+                    SaveSecretFile(Path.Combine(GetPluginDataDir(GitHubRepoName), GitHubTokenFileName), raw);
+                }
+                catch (Exception ex)
+                {
+                    txtStatus.Text = "❌ " + SanitizeLogText(ex.Message);
+                    MessageBox.Show(win, SanitizeLogText(ex.Message), "Token-Speicherung", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
                 pwdGitHubToken.Clear();
                 refreshTokenStatus();
                 txtStatus.Text = "🔐 GitHub Token DPAPI-verschlüsselt gespeichert.";
