@@ -26,21 +26,22 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.0.0-dev";
+    private const string ScriptVersion = "1.1.0-dev";
     private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_plugin_center";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
     private const string GitHubPublicReposUrl = "https://api.github.com/users/" + GitHubRepoOwner + "/repos?type=public&per_page=100";
     private const string GitHubCatalogRawTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/plugins.json";
-    private const string GitHubLatestReleaseTemplate = "https://api.github.com/repos/" + GitHubRepoOwner + "/{0}/releases/latest";
-    private const string GitHubDevCommitTemplate = "https://api.github.com/repos/" + GitHubRepoOwner + "/{0}/commits/dev";
-    private const string GitHubRawFileTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/{0}/{1}/{2}";
+    private const string GitHubRepoInfoTemplate = "https://api.github.com/repos/{0}/{1}";
+    private const string GitHubLatestReleaseTemplate = "https://api.github.com/repos/{0}/{1}/releases/latest";
+    private const string GitHubDevCommitTemplate = "https://api.github.com/repos/{0}/{1}/commits/{2}";
+    private const string GitHubRawFileTemplate = "https://raw.githubusercontent.com/{0}/{1}/{2}/{3}";
     private const string GitHubDevCommitsListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits?sha=dev&per_page=15";
     private const string GitHubReleasesListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases?per_page=10";
     private const string GitHubDevCommitsWebUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits/dev";
     private const string GitHubReleasesWebUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases";
-    private const string GitHubReleaseUrlPrefix = "https://github.com/" + GitHubRepoOwner + "/";
+    private const string GitHubReleaseUrlPrefix = "https://github.com/";
 
     private const bool RequireSha256Verification = true;
     private const string Sha256SumsFileName = "SHA256SUMS";
@@ -57,6 +58,8 @@ public class CPHInline
     private const string PluginBackupsFolderName = "backups";
     private const string PluginSettingsFileName = "settings.json";
     private const string CatalogCacheFileName = "catalog_cache.json";
+    private const string PluginManifestFileName = "plugin.catalog.json";
+    private const string CustomSourcesFileName = "custom_sources.json";
     private const string PluginReadmeLinkFileName = "readme.lnk";
     private const string PluginReadmeUrlFallbackFileName = "readme.url";
     private const string GitHubTokenFileName = "github_token.txt";
@@ -95,7 +98,10 @@ public class CPHInline
     private static Dictionary<string, RemoteCheckCacheEntry> RemoteStatusCache = new Dictionary<string, RemoteCheckCacheEntry>(StringComparer.OrdinalIgnoreCase);
 
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
+    private static readonly Regex StrictOwnerRegex = new Regex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictRepoNameRegex = new Regex(@"^[A-Za-z0-9._-]{2,80}$", RegexOptions.Compiled, RegexTimeout);
+    private static readonly Regex StrictBranchRegex = new Regex(@"^[A-Za-z0-9._/-]{1,80}$", RegexOptions.Compiled, RegexTimeout);
+    private static readonly Regex StrictGitHubUrlRegex = new Regex(@"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{2,80})(?:\.git)?/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
     private static readonly Regex StrictTagNameRegex = new Regex(@"^[vV]?\d+\.\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictCleanVersionRegex = new Regex(@"^\d+\.\d+(?:\.\d+){0,2}$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictShaRegex = new Regex(@"^[0-9a-fA-F]{7,64}$", RegexOptions.Compiled, RegexTimeout);
@@ -175,26 +181,146 @@ public class CPHInline
 
     private class PluginCatalogFile
     {
-        public int SchemaVersion { get; set; } = 1;
+        public int SchemaVersion { get; set; } = 2;
         public string Owner { get; set; } = GitHubRepoOwner;
         public List<PluginCatalogEntry> Plugins { get; set; } = new List<PluginCatalogEntry>();
     }
 
+    private class PluginRequirements
+    {
+        public List<string> Plugins { get; set; } = new List<string>();
+        public bool Obs { get; set; } = false;
+        public bool TtsEngine { get; set; } = false;
+        public string Os { get; set; } = "windows";
+    }
+
+    private class PluginChannels
+    {
+        public string Stable { get; set; } = "main";
+        public string Dev { get; set; } = "dev";
+    }
+
+    private class PluginPackages
+    {
+        public string Import { get; set; } = "import.sb";
+        public string Update { get; set; } = "update.sb";
+        public string Sums { get; set; } = Sha256SumsFileName;
+    }
+
+    private class PluginVars
+    {
+        public string ScriptVersion { get; set; } = "";
+        public string UpdateChannel { get; set; } = "";
+        public string InstalledDevSha { get; set; } = "";
+        public string Language { get; set; } = "";
+    }
+
     private class PluginCatalogEntry
     {
+        public int SchemaVersion { get; set; } = 1;
+        public string Owner { get; set; } = GitHubRepoOwner;
         public string Repo { get; set; } = "";
         public string Name { get; set; } = "";
         public string Icon { get; set; } = "🧩";
         public string Category { get; set; } = "Utilities";
         public string Description { get; set; } = "";
+        public string Author { get; set; } = "";
+        public string License { get; set; } = "MIT";
+        public string Version { get; set; } = "";
+        public string Visibility { get; set; } = "public";
+        public string ManifestUrl { get; set; } = "";
         public string OpenGuiAction { get; set; } = "";
         public string ScriptVersionVar { get; set; } = "";
         public string UpdateChannelVar { get; set; } = "";
         public string InstalledDevShaVar { get; set; } = "";
         public string LanguageVar { get; set; } = "";
+        public PluginVars Vars { get; set; } = null;
+        public PluginRequirements Requires { get; set; } = null;
+        public PluginChannels Channels { get; set; } = null;
+        public PluginPackages Packages { get; set; } = null;
         public bool HasOverlay { get; set; } = false;
         public string MinStreamerBotVersion { get; set; } = "1.0.7";
         public List<string> Tags { get; set; } = new List<string>();
+
+        public string GetEffectiveOwner()
+        {
+            string o = (Owner ?? "").Trim();
+            if (!string.IsNullOrEmpty(o) && StrictOwnerRegex.IsMatch(o)) return o;
+            return GitHubRepoOwner;
+        }
+
+        public string GetDevBranch()
+        {
+            string b = Channels != null ? (Channels.Dev ?? "").Trim() : "dev";
+            return (!string.IsNullOrEmpty(b) && StrictBranchRegex.IsMatch(b)) ? b : "dev";
+        }
+
+        public string GetStableBranch()
+        {
+            string b = Channels != null ? (Channels.Stable ?? "").Trim() : "main";
+            return (!string.IsNullOrEmpty(b) && StrictBranchRegex.IsMatch(b)) ? b : "main";
+        }
+
+        public string GetPackageFileName(bool fullImport)
+        {
+            string raw = fullImport
+                ? (Packages != null ? Packages.Import : "import.sb")
+                : (Packages != null ? Packages.Update : "update.sb");
+            string clean = (raw ?? "").Trim();
+            if (clean == "import.sb" || clean == "update.sb") return clean;
+            return fullImport ? "import.sb" : "update.sb";
+        }
+
+        public void Normalize(string fallbackOwner)
+        {
+            string fo = (!string.IsNullOrWhiteSpace(fallbackOwner) && StrictOwnerRegex.IsMatch(fallbackOwner.Trim())) ? fallbackOwner.Trim() : GitHubRepoOwner;
+            if (string.IsNullOrWhiteSpace(Owner) || !StrictOwnerRegex.IsMatch(Owner.Trim()))
+                Owner = fo;
+            else
+                Owner = Owner.Trim();
+
+            Repo = (Repo ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(Name)) Name = Repo;
+            if (string.IsNullOrWhiteSpace(Icon)) Icon = "🧩";
+            if (string.IsNullOrWhiteSpace(Category)) Category = "Utilities";
+            if (string.IsNullOrWhiteSpace(Author)) Author = Owner;
+            if (string.IsNullOrWhiteSpace(License)) License = "MIT";
+            if (string.IsNullOrWhiteSpace(MinStreamerBotVersion)) MinStreamerBotVersion = "1.0.7";
+            Visibility = string.Equals((Visibility ?? "").Trim(), "private", StringComparison.OrdinalIgnoreCase) ? "private" : "public";
+
+            if (Vars != null)
+            {
+                if (string.IsNullOrWhiteSpace(ScriptVersionVar) && !string.IsNullOrWhiteSpace(Vars.ScriptVersion))
+                    ScriptVersionVar = Vars.ScriptVersion.Trim();
+                if (string.IsNullOrWhiteSpace(UpdateChannelVar) && !string.IsNullOrWhiteSpace(Vars.UpdateChannel))
+                    UpdateChannelVar = Vars.UpdateChannel.Trim();
+                if (string.IsNullOrWhiteSpace(InstalledDevShaVar) && !string.IsNullOrWhiteSpace(Vars.InstalledDevSha))
+                    InstalledDevShaVar = Vars.InstalledDevSha.Trim();
+                if (string.IsNullOrWhiteSpace(LanguageVar) && !string.IsNullOrWhiteSpace(Vars.Language))
+                    LanguageVar = Vars.Language.Trim();
+            }
+
+            if (Tags == null) Tags = new List<string>();
+            if (Requires == null) Requires = new PluginRequirements();
+            if (Requires.Plugins == null) Requires.Plugins = new List<string>();
+            if (Channels == null) Channels = new PluginChannels();
+            if (Packages == null) Packages = new PluginPackages();
+        }
+    }
+
+    private class CustomSourceEntry
+    {
+        public string Owner { get; set; } = GitHubRepoOwner;
+        public string Repo { get; set; } = "";
+        public string Visibility { get; set; } = "public";
+        public string AddedUtc { get; set; } = "";
+        public PluginCatalogEntry CachedManifest { get; set; } = null;
+    }
+
+    private class CustomSourcesFile
+    {
+        public int SchemaVersion { get; set; } = 1;
+        public List<CustomSourceEntry> Sources { get; set; } = new List<CustomSourceEntry>();
     }
 
     private class PluginRuntimeItem
@@ -202,6 +328,14 @@ public class CPHInline
         public PluginCatalogEntry Entry { get; set; }
         public bool IsInstalled { get; set; }
         public bool HasSettingsFile { get; set; }
+        public bool IsPrivate { get; set; }
+        public bool IsCustomSource { get; set; }
+        public bool IsLocalOnly { get; set; }
+        public bool ManifestLoaded { get; set; }
+        public string TokenSource { get; set; } = "";
+        public bool RequirementsMet { get; set; } = true;
+        public List<string> MissingRequirements { get; set; } = new List<string>();
+        public bool CompatibleWithStreamerBot { get; set; } = true;
         public string InstalledVersion { get; set; } = "";
         public string InstalledDevSha { get; set; } = "";
         public string ActiveChannel { get; set; } = "stable";
@@ -529,6 +663,10 @@ public class CPHInline
                     PluginCatalogFile parsed = JsonConvert.DeserializeObject<PluginCatalogFile>(json);
                     if (parsed != null && parsed.Plugins != null && parsed.Plugins.Count > 0)
                     {
+                        for (int i = 0; i < parsed.Plugins.Count; i++)
+                        {
+                            if (parsed.Plugins[i] != null) parsed.Plugins[i].Normalize(parsed.Owner);
+                        }
                         try
                         {
                             Directory.CreateDirectory(Path.GetDirectoryName(cachePath));
@@ -552,6 +690,10 @@ public class CPHInline
                 PluginCatalogFile parsed = JsonConvert.DeserializeObject<PluginCatalogFile>(cachedJson);
                 if (parsed != null && parsed.Plugins != null && parsed.Plugins.Count > 0)
                 {
+                    for (int i = 0; i < parsed.Plugins.Count; i++)
+                    {
+                        if (parsed.Plugins[i] != null) parsed.Plugins[i].Normalize(parsed.Owner);
+                    }
                     sourceNote = "Lokaler Cache";
                     return parsed.Plugins;
                 }
@@ -560,25 +702,542 @@ public class CPHInline
         catch { }
 
         // 3. Built-in fallback
-        return CreateBuiltInFallbackCatalog();
+        List<PluginCatalogEntry> fb = CreateBuiltInFallbackCatalog();
+        for (int i = 0; i < fb.Count; i++) fb[i].Normalize(GitHubRepoOwner);
+        return fb;
+    }
+
+    private static string GetCustomSourcesFilePath()
+    {
+        return Path.Combine(GetPluginDataDir(GitHubRepoName), CustomSourcesFileName);
+    }
+
+    private List<CustomSourceEntry> LoadCustomSources()
+    {
+        try
+        {
+            string path = GetCustomSourcesFilePath();
+            if (!File.Exists(path)) return new List<CustomSourceEntry>();
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            CustomSourcesFile parsed = JsonConvert.DeserializeObject<CustomSourcesFile>(json);
+            if (parsed == null || parsed.Sources == null) return new List<CustomSourceEntry>();
+            var valid = new List<CustomSourceEntry>();
+            for (int i = 0; i < parsed.Sources.Count; i++)
+            {
+                CustomSourceEntry cs = parsed.Sources[i];
+                if (cs == null || string.IsNullOrWhiteSpace(cs.Owner) || string.IsNullOrWhiteSpace(cs.Repo)) continue;
+                if (!StrictOwnerRegex.IsMatch(cs.Owner.Trim()) || !StrictRepoNameRegex.IsMatch(cs.Repo.Trim())) continue;
+                cs.Owner = cs.Owner.Trim();
+                cs.Repo = cs.Repo.Trim();
+                if (cs.CachedManifest != null) cs.CachedManifest.Normalize(cs.Owner);
+                valid.Add(cs);
+            }
+            return valid;
+        }
+        catch { return new List<CustomSourceEntry>(); }
+    }
+
+    private void SaveCustomSources(List<CustomSourceEntry> sources)
+    {
+        var file = new CustomSourcesFile
+        {
+            SchemaVersion = 1,
+            Sources = sources ?? new List<CustomSourceEntry>()
+        };
+        AtomicWriteUtf8(GetCustomSourcesFilePath(), JsonConvert.SerializeObject(file, Formatting.Indented));
+    }
+
+    private static bool TryParseGitHubRepoUrl(string rawInput, out string owner, out string repo, out string error)
+    {
+        owner = "";
+        repo = "";
+        error = "";
+        string trimmed = (rawInput ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            error = "Bitte einen GitHub-Repository-Link eingeben (z. B. https://github.com/owner/sbot_plugin).";
+            return false;
+        }
+
+        // Also allow shorthand "owner/repo"
+        if (!trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+            trimmed.Contains("/"))
+        {
+            trimmed = "https://github.com/" + trimmed.TrimStart('/');
+        }
+
+        Match m = StrictGitHubUrlRegex.Match(trimmed);
+        if (!m.Success)
+        {
+            error = "Ungültiger GitHub-Link. Erwartet wird: https://github.com/<owner>/<repo>";
+            return false;
+        }
+
+        owner = m.Groups[1].Value.Trim();
+        repo = m.Groups[2].Value.Trim();
+        if (!StrictOwnerRegex.IsMatch(owner) || !StrictRepoNameRegex.IsMatch(repo))
+        {
+            error = "Ungültiger Owner- oder Repository-Name.";
+            return false;
+        }
+        return true;
+    }
+
+    private bool TryLoadPluginManifest(string owner, string repo, string channel, string authToken, bool allowRemote, bool forceRemote, out PluginCatalogEntry manifest)
+    {
+        manifest = null;
+        if (string.IsNullOrWhiteSpace(repo) || !StrictRepoNameRegex.IsMatch(repo.Trim())) return false;
+        string cleanOwner = (!string.IsNullOrWhiteSpace(owner) && StrictOwnerRegex.IsMatch(owner.Trim())) ? owner.Trim() : GitHubRepoOwner;
+        string cleanRepo = repo.Trim();
+        string localManifestPath = Path.Combine(GetPluginDataDir(cleanRepo), PluginManifestFileName);
+
+        // 1. Try local cached manifest first (unless forceRemote)
+        if (!forceRemote && File.Exists(localManifestPath))
+        {
+            try
+            {
+                string rawLocal = File.ReadAllText(localManifestPath, Encoding.UTF8);
+                PluginCatalogEntry parsedLocal = JsonConvert.DeserializeObject<PluginCatalogEntry>(rawLocal);
+                if (parsedLocal != null && !string.IsNullOrWhiteSpace(parsedLocal.Repo))
+                {
+                    parsedLocal.Normalize(cleanOwner);
+                    manifest = parsedLocal;
+                    return true;
+                }
+            }
+            catch { }
+        }
+
+        // 2. Try remote plugin.catalog.json from repo (dev/main)
+        if (allowRemote)
+        {
+            string[] refs = string.Equals(channel, "dev", StringComparison.OrdinalIgnoreCase)
+                ? new string[] { "dev", "main" }
+                : new string[] { "main", "dev" };
+            for (int i = 0; i < refs.Length; i++)
+            {
+                try
+                {
+                    string url = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, cleanOwner, cleanRepo, refs[i], PluginManifestFileName);
+                    string json = HttpGetStringStrict(url, MaxCatalogJsonBytes, HttpTimeoutMs, authToken);
+                    PluginCatalogEntry parsed = JsonConvert.DeserializeObject<PluginCatalogEntry>(json);
+                    if (parsed != null)
+                    {
+                        if (string.IsNullOrWhiteSpace(parsed.Repo)) parsed.Repo = cleanRepo;
+                        parsed.Normalize(cleanOwner);
+                        manifest = parsed;
+                        try
+                        {
+                            if (Directory.Exists(GetPluginBaseDir(cleanRepo)))
+                                AtomicWriteUtf8(localManifestPath, json);
+                        }
+                        catch { }
+                        return true;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // 3. Fallback to local manifest even if forceRemote failed
+        if (forceRemote && File.Exists(localManifestPath))
+        {
+            try
+            {
+                string rawLocal = File.ReadAllText(localManifestPath, Encoding.UTF8);
+                PluginCatalogEntry parsedLocal = JsonConvert.DeserializeObject<PluginCatalogEntry>(rawLocal);
+                if (parsedLocal != null)
+                {
+                    if (string.IsNullOrWhiteSpace(parsedLocal.Repo)) parsedLocal.Repo = cleanRepo;
+                    parsedLocal.Normalize(cleanOwner);
+                    manifest = parsedLocal;
+                    return true;
+                }
+            }
+            catch { }
+        }
+
+        return false;
+    }
+
+    private List<string> DiscoverLocalPluginRepos()
+    {
+        var repos = new List<string>();
+        try
+        {
+            string pluginsRoot = Path.Combine(GetStreamerBotRootDir(), PluginsRootFolderName);
+            if (!Directory.Exists(pluginsRoot)) return repos;
+            string[] dirs = Directory.GetDirectories(pluginsRoot, "sbot_*");
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                string repo = Path.GetFileName(dirs[i]);
+                if (string.IsNullOrWhiteSpace(repo) || !StrictRepoNameRegex.IsMatch(repo)) continue;
+                repos.Add(repo.Trim());
+            }
+        }
+        catch { }
+        return repos;
+    }
+
+    private static string DetectStreamerBotVersion()
+    {
+        try
+        {
+            string exePath = Path.Combine(GetStreamerBotRootDir(), "Streamer.bot.exe");
+            if (File.Exists(exePath))
+            {
+                FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exePath);
+                string ver = CleanVersionString(fvi.ProductVersion ?? fvi.FileVersion ?? "");
+                if (!string.IsNullOrEmpty(ver) && StrictCleanVersionRegex.IsMatch(ver))
+                    return ver;
+            }
+        }
+        catch { }
+        return "1.0.7";
+    }
+
+    private static void EvaluateCompatibilityAndRequirements(IList<PluginRuntimeItem> items, string streamerBotVersion)
+    {
+        if (items == null) return;
+        var installedByRepo = new Dictionary<string, PluginRuntimeItem>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (items[i] != null && items[i].Entry != null && items[i].IsInstalled && !string.IsNullOrWhiteSpace(items[i].Entry.Repo))
+                installedByRepo[items[i].Entry.Repo.Trim()] = items[i];
+        }
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            PluginRuntimeItem it = items[i];
+            if (it == null || it.Entry == null) continue;
+            it.MissingRequirements = new List<string>();
+
+            // Check MinStreamerBotVersion
+            string minSb = CleanVersionString(it.Entry.MinStreamerBotVersion);
+            if (!string.IsNullOrEmpty(minSb) && !string.IsNullOrEmpty(streamerBotVersion))
+                it.CompatibleWithStreamerBot = CompareSemanticVersions(streamerBotVersion, minSb) >= 0;
+            else
+                it.CompatibleWithStreamerBot = true;
+
+            if (!it.CompatibleWithStreamerBot)
+                it.MissingRequirements.Add("Streamer.bot >= " + minSb + " (erkannt: " + streamerBotVersion + ")");
+
+            // Check plugin dependencies (e.g. "sbot_counter>=1.0.0" or "sbot_counter")
+            if (it.Entry.Requires != null && it.Entry.Requires.Plugins != null)
+            {
+                for (int ri = 0; ri < it.Entry.Requires.Plugins.Count; ri++)
+                {
+                    string depSpec = (it.Entry.Requires.Plugins[ri] ?? "").Trim();
+                    if (string.IsNullOrEmpty(depSpec)) continue;
+                    string depRepo = depSpec;
+                    string depMinVer = "";
+                    int geIdx = depSpec.IndexOf(">=", StringComparison.Ordinal);
+                    if (geIdx > 0)
+                    {
+                        depRepo = depSpec.Substring(0, geIdx).Trim();
+                        depMinVer = CleanVersionString(depSpec.Substring(geIdx + 2).Trim());
+                    }
+
+                    if (!installedByRepo.TryGetValue(depRepo, out PluginRuntimeItem depItem))
+                    {
+                        it.MissingRequirements.Add("Plugin fehlt: " + depSpec);
+                    }
+                    else if (!string.IsNullOrEmpty(depMinVer) && !string.IsNullOrWhiteSpace(depItem.InstalledVersion))
+                    {
+                        string instVer = CleanVersionString(depItem.InstalledVersion);
+                        if (!string.IsNullOrEmpty(instVer) && CompareSemanticVersions(instVer, depMinVer) < 0)
+                            it.MissingRequirements.Add(depRepo + " >= " + depMinVer + " (installiert: " + instVer + ")");
+                    }
+                }
+            }
+
+            it.RequirementsMet = it.MissingRequirements.Count == 0;
+        }
+    }
+
+    private bool AddOrInspectCustomRepoSource(string rawUrl, string optionalToken, string defaultChannel, out PluginRuntimeItem addedItem, out string statusMessage)
+    {
+        addedItem = null;
+        statusMessage = "";
+        if (!TryParseGitHubRepoUrl(rawUrl, out string owner, out string repo, out string parseErr))
+        {
+            statusMessage = parseErr;
+            return false;
+        }
+
+        // Save optional per-plugin token encrypted via DPAPI (fail-closed)
+        string cleanOptToken = (optionalToken ?? "").Trim();
+        if (!string.IsNullOrEmpty(cleanOptToken))
+        {
+            try
+            {
+                string tokPath = Path.Combine(GetPluginDataDir(repo), GitHubTokenFileName);
+                SaveSecretFile(tokPath, cleanOptToken);
+            }
+            catch (Exception ex)
+            {
+                statusMessage = "Token konnte nicht DPAPI-verschlüsselt gespeichert werden: " + SanitizeLogText(ex.Message);
+                return false;
+            }
+        }
+
+        string token = ResolveTokenForRepo(repo, out string tokenSource);
+        bool isPrivateRepo = false;
+        string repoDescription = "";
+        bool repoVerified = false;
+
+        // 1. Query GitHub repo metadata to verify accessibility & visibility
+        try
+        {
+            string repoInfoUrl = string.Format(CultureInfo.InvariantCulture, GitHubRepoInfoTemplate, owner, repo);
+            string body = HttpGetStringStrict(repoInfoUrl, MaxReleaseJsonBytes, HttpTimeoutMs, token);
+            JObject obj = JObject.Parse(body);
+            isPrivateRepo = obj["private"] != null && obj["private"].Value<bool>();
+            repoDescription = obj["description"] != null ? (obj["description"].Value<string>() ?? "") : "";
+            repoVerified = true;
+        }
+        catch (WebException wex)
+        {
+            HttpWebResponse hresp = wex.Response as HttpWebResponse;
+            int code = hresp != null ? (int)hresp.StatusCode : 0;
+            if (code == 401 || code == 403 || code == 404)
+            {
+                statusMessage = string.IsNullOrEmpty(token)
+                    ? "Repository '" + owner + "/" + repo + "' nicht gefunden oder privat — bitte GitHub-Token angeben."
+                    : "Kein Zugriff auf '" + owner + "/" + repo + "' (HTTP " + code + ") — Token-Berechtigung (Contents: Read) prüfen.";
+                return false;
+            }
+            statusMessage = "GitHub-Abfrage fehlgeschlagen: " + SanitizeLogText(wex.Message);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            statusMessage = "GitHub-Abfrage fehlgeschlagen: " + SanitizeLogText(ex.Message);
+            return false;
+        }
+
+        // 2. Try loading plugin.catalog.json from repo
+        PluginCatalogEntry entry;
+        bool hasManifest = TryLoadPluginManifest(owner, repo, defaultChannel, token, allowRemote: true, forceRemote: true, out entry);
+        if (!hasManifest || entry == null)
+        {
+            entry = new PluginCatalogEntry
+            {
+                Owner = owner,
+                Repo = repo,
+                Name = repo,
+                Icon = isPrivateRepo ? "🔒" : "📦",
+                Category = "Community / Custom",
+                Description = string.IsNullOrWhiteSpace(repoDescription) ? ("Per GitHub-Link hinzugefügtes Repository (" + owner + "/" + repo + ").") : repoDescription,
+                Visibility = isPrivateRepo ? "private" : "public",
+                LanguageVar = ResolveKnownLanguageVar(repo, "")
+            };
+            entry.Normalize(owner);
+        }
+        else
+        {
+            entry.Owner = owner;
+            entry.Repo = repo;
+            if (isPrivateRepo) entry.Visibility = "private";
+        }
+
+        // 3. Persist in custom_sources.json
+        List<CustomSourceEntry> sources = LoadCustomSources();
+        sources.RemoveAll(delegate(CustomSourceEntry x) { return string.Equals(x.Repo, repo, StringComparison.OrdinalIgnoreCase); });
+        sources.Add(new CustomSourceEntry
+        {
+            Owner = owner,
+            Repo = repo,
+            Visibility = isPrivateRepo ? "private" : "public",
+            AddedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+            CachedManifest = entry
+        });
+        SaveCustomSources(sources);
+
+        addedItem = InspectLocalPluginState(entry, defaultChannel);
+        addedItem.IsPrivate = isPrivateRepo;
+        addedItem.IsCustomSource = true;
+        addedItem.ManifestLoaded = hasManifest;
+        addedItem.TokenSource = tokenSource;
+
+        statusMessage = (repoVerified ? "✅ " : "") + owner + "/" + repo
+            + (isPrivateRepo ? " (Privat 🔒)" : " (Öffentlich)")
+            + (hasManifest ? " • Manifest geladen" : " • Standard-Metadaten")
+            + " hinzugefügt.";
+        return true;
     }
 
     private List<PluginRuntimeItem> LoadPublicPluginCatalogWithLocalState(PluginCenterSettings s, bool forceRefresh, out string catalogStatus)
     {
         int cacheMin = s != null ? s.CatalogCacheMinutes : 15;
         string chan = s != null ? s.UpdateChannel : DefaultUpdateChannel;
+        string defInstallChan = s != null ? s.DefaultInstallChannel : "stable";
+
         List<PluginCatalogEntry> rawEntries = LoadCatalogEntriesRaw(chan, forceRefresh, out string srcNote);
         HashSet<string> publicRepos = FetchPublicRepoNames(forceRefresh, cacheMin, out string pubErr);
+        List<PluginCatalogEntry> builtIn = CreateBuiltInFallbackCatalog();
+        var builtInByRepo = new Dictionary<string, PluginCatalogEntry>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < builtIn.Count; i++)
+        {
+            builtIn[i].Normalize(GitHubRepoOwner);
+            builtInByRepo[builtIn[i].Repo] = builtIn[i];
+        }
 
-        List<PluginCatalogEntry> visibleEntries = FilterCatalogByPublicRepos(rawEntries, publicRepos);
-        var items = new List<PluginRuntimeItem>(visibleEntries.Count);
-        for (int i = 0; i < visibleEntries.Count; i++)
-            items.Add(InspectLocalPluginState(visibleEntries[i], s != null ? s.DefaultInstallChannel : "stable"));
+        var rawByRepo = new Dictionary<string, PluginCatalogEntry>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < rawEntries.Count; i++)
+        {
+            if (rawEntries[i] != null && !string.IsNullOrWhiteSpace(rawEntries[i].Repo))
+            {
+                rawEntries[i].Normalize(GitHubRepoOwner);
+                rawByRepo[rawEntries[i].Repo] = rawEntries[i];
+            }
+        }
 
-        if (!string.IsNullOrEmpty(pubErr))
-            catalogStatus = "⚠️ Public-Check fehlgeschlagen (" + pubErr + ") • " + items.Count + " Public-Plugins";
-        else
-            catalogStatus = "Katalog: " + srcNote + " • " + items.Count + " öffentliche Plugins (von " + rawEntries.Count + " gelisteten)";
+        var itemsByRepo = new Dictionary<string, PluginRuntimeItem>(StringComparer.OrdinalIgnoreCase);
+        int publicCount = 0;
+        int localPrivateCount = 0;
+        int customCount = 0;
+
+        // 1. Add public catalog entries (from global plugins.json)
+        for (int i = 0; i < rawEntries.Count; i++)
+        {
+            PluginCatalogEntry e = rawEntries[i];
+            if (e == null || string.IsNullOrWhiteSpace(e.Repo)) continue;
+            string repo = e.Repo.Trim();
+            string owner = e.GetEffectiveOwner();
+            bool isOwnOwner = string.Equals(owner, GitHubRepoOwner, StringComparison.OrdinalIgnoreCase);
+            bool isPublic = !isOwnOwner || publicRepos.Contains(repo);
+            if (!isPublic) continue;
+
+            PluginRuntimeItem it = InspectLocalPluginState(e, defInstallChan);
+            it.IsPrivate = false;
+            ResolveTokenForRepo(repo, out string tokSrc);
+            it.TokenSource = tokSrc;
+
+            // Enrich with local or remote plugin.catalog.json if locally installed or on explicit refresh
+            if (it.IsInstalled && TryLoadPluginManifest(owner, repo, it.ActiveChannel, ResolveTokenForRepo(repo, out _), allowRemote: forceRefresh, forceRemote: forceRefresh, out PluginCatalogEntry mf) && mf != null)
+            {
+                it.Entry = mf;
+                it.ManifestLoaded = true;
+            }
+
+            itemsByRepo[repo] = it;
+            publicCount++;
+        }
+
+        // 2. Discover locally installed sbot_* plugins (including private repos!)
+        List<string> localRepos = DiscoverLocalPluginRepos();
+        for (int i = 0; i < localRepos.Count; i++)
+        {
+            string repo = localRepos[i];
+            if (itemsByRepo.ContainsKey(repo)) continue;
+
+            string token = ResolveTokenForRepo(repo, out string tokSrc);
+            PluginCatalogEntry baseEntry = null;
+            if (rawByRepo.TryGetValue(repo, out PluginCatalogEntry fromRaw)) baseEntry = fromRaw;
+            else if (builtInByRepo.TryGetValue(repo, out PluginCatalogEntry fromBuiltIn)) baseEntry = fromBuiltIn;
+
+            string owner = baseEntry != null ? baseEntry.GetEffectiveOwner() : GitHubRepoOwner;
+            string localChan = defInstallChan;
+            if (baseEntry != null)
+            {
+                PluginRuntimeItem tmpState = InspectLocalPluginState(baseEntry, defInstallChan);
+                localChan = tmpState.ActiveChannel;
+            }
+
+            bool loadedManifest = TryLoadPluginManifest(owner, repo, localChan, token, allowRemote: !string.IsNullOrEmpty(token) || forceRefresh, forceRemote: forceRefresh, out PluginCatalogEntry manifestEntry);
+            PluginCatalogEntry effectiveEntry = manifestEntry ?? baseEntry;
+            if (effectiveEntry == null)
+            {
+                effectiveEntry = new PluginCatalogEntry
+                {
+                    Owner = owner,
+                    Repo = repo,
+                    Name = repo,
+                    Icon = "🔒",
+                    Category = "Lokal / Privat",
+                    Description = "Lokal installiertes Plugin (plugins\\" + repo + ").",
+                    Visibility = "private",
+                    LanguageVar = ResolveKnownLanguageVar(repo, "")
+                };
+            }
+            effectiveEntry.Normalize(owner);
+
+            bool isKnownPublic = string.Equals(effectiveEntry.GetEffectiveOwner(), GitHubRepoOwner, StringComparison.OrdinalIgnoreCase) && publicRepos.Contains(repo);
+            PluginRuntimeItem item = InspectLocalPluginState(effectiveEntry, defInstallChan);
+            item.IsInstalled = true;
+            item.IsPrivate = !isKnownPublic;
+            item.IsLocalOnly = !isKnownPublic;
+            item.ManifestLoaded = loadedManifest;
+            item.TokenSource = tokSrc;
+            if (item.IsPrivate) effectiveEntry.Visibility = "private";
+
+            itemsByRepo[repo] = item;
+            localPrivateCount++;
+        }
+
+        // 3. Merge custom GitHub-link sources (custom_sources.json)
+        List<CustomSourceEntry> customSources = LoadCustomSources();
+        for (int i = 0; i < customSources.Count; i++)
+        {
+            CustomSourceEntry cs = customSources[i];
+            if (itemsByRepo.TryGetValue(cs.Repo, out PluginRuntimeItem existing))
+            {
+                existing.IsCustomSource = true;
+                continue;
+            }
+
+            string token = ResolveTokenForRepo(cs.Repo, out string tokSrc);
+            PluginCatalogEntry entry = cs.CachedManifest;
+            bool loadedManifest = TryLoadPluginManifest(cs.Owner, cs.Repo, defInstallChan, token, allowRemote: forceRefresh || entry == null, forceRemote: forceRefresh, out PluginCatalogEntry freshManifest);
+            if (loadedManifest && freshManifest != null)
+            {
+                entry = freshManifest;
+                cs.CachedManifest = freshManifest;
+            }
+            if (entry == null)
+            {
+                entry = new PluginCatalogEntry
+                {
+                    Owner = cs.Owner,
+                    Repo = cs.Repo,
+                    Name = cs.Repo,
+                    Icon = string.Equals(cs.Visibility, "private", StringComparison.OrdinalIgnoreCase) ? "🔒" : "📦",
+                    Category = "Community / Custom",
+                    Description = "Per GitHub-Link hinzugefügt (" + cs.Owner + "/" + cs.Repo + ").",
+                    Visibility = cs.Visibility ?? "public"
+                };
+            }
+            entry.Normalize(cs.Owner);
+
+            PluginRuntimeItem item = InspectLocalPluginState(entry, defInstallChan);
+            item.IsCustomSource = true;
+            item.IsPrivate = string.Equals(entry.Visibility, "private", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(cs.Visibility, "private", StringComparison.OrdinalIgnoreCase);
+            item.ManifestLoaded = loadedManifest || cs.CachedManifest != null;
+            item.TokenSource = tokSrc;
+
+            itemsByRepo[cs.Repo] = item;
+            customCount++;
+        }
+
+        var items = new List<PluginRuntimeItem>(itemsByRepo.Values);
+        items.Sort(delegate(PluginRuntimeItem a, PluginRuntimeItem b)
+        {
+            if (a.IsInstalled != b.IsInstalled) return a.IsInstalled ? -1 : 1;
+            return string.Compare(a.Entry.Name ?? a.Entry.Repo, b.Entry.Name ?? b.Entry.Repo, StringComparison.OrdinalIgnoreCase);
+        });
+
+        EvaluateCompatibilityAndRequirements(items, DetectStreamerBotVersion());
+
+        var parts = new List<string>();
+        parts.Add("Katalog: " + srcNote);
+        parts.Add(publicCount + " öffentlich");
+        if (localPrivateCount > 0) parts.Add(localPrivateCount + " lokal/privat 🔒");
+        if (customCount > 0) parts.Add(customCount + " per Link");
+        if (!string.IsNullOrEmpty(pubErr)) parts.Add("⚠️ Public-Check: " + pubErr);
+        catalogStatus = string.Join(" • ", parts.ToArray());
         return items;
     }
 
@@ -695,9 +1354,10 @@ public class CPHInline
         if (item == null || item.Entry == null || string.IsNullOrWhiteSpace(item.Entry.Repo))
             return;
 
+        string owner = item.Entry.GetEffectiveOwner();
         string repo = item.Entry.Repo.Trim();
         string normChan = NormalizeChannel(channel);
-        string cacheKey = repo + "|" + normChan;
+        string cacheKey = owner + "/" + repo + "|" + normChan;
 
         RemoteCheckCacheEntry cached = null;
         if (!forceRefresh)
@@ -718,19 +1378,23 @@ public class CPHInline
             return;
         }
 
+        string authToken = ResolveTokenForRepo(repo, out string tokenSource);
+        item.TokenSource = tokenSource;
+
         var fresh = new RemoteCheckCacheEntry
         {
             CheckedUtc = DateTime.UtcNow,
             Channel = normChan,
-            ReleaseUrl = "https://github.com/" + GitHubRepoOwner + "/" + repo
+            ReleaseUrl = "https://github.com/" + owner + "/" + repo
         };
 
         try
         {
             if (normChan == "dev")
             {
-                string url = string.Format(CultureInfo.InvariantCulture, GitHubDevCommitTemplate, repo);
-                string body = HttpGetStringStrict(url, MaxReleaseJsonBytes, HttpTimeoutMs, includeAuthToken: true);
+                string devBranch = item.Entry.GetDevBranch();
+                string url = string.Format(CultureInfo.InvariantCulture, GitHubDevCommitTemplate, owner, repo, devBranch);
+                string body = HttpGetStringStrict(url, MaxReleaseJsonBytes, HttpTimeoutMs, authToken);
                 JObject obj = JObject.Parse(body);
                 string sha = obj["sha"] != null ? obj["sha"].Value<string>() : "";
                 if (string.IsNullOrWhiteSpace(sha) || !StrictShaRegex.IsMatch(sha))
@@ -747,12 +1411,12 @@ public class CPHInline
                 fresh.RemoteDate = commitDate;
                 fresh.TagOrRef = sha;
                 fresh.RemoteVersion = "Commit " + shortSha + (string.IsNullOrEmpty(commitDate) ? "" : (" (" + commitDate + ")"));
-                fresh.ReleaseUrl = "https://github.com/" + GitHubRepoOwner + "/" + repo + "/tree/dev";
+                fresh.ReleaseUrl = "https://github.com/" + owner + "/" + repo + "/tree/" + devBranch;
             }
             else
             {
-                string url = string.Format(CultureInfo.InvariantCulture, GitHubLatestReleaseTemplate, repo);
-                string body = HttpGetStringStrict(url, MaxReleaseJsonBytes, HttpTimeoutMs, includeAuthToken: true);
+                string url = string.Format(CultureInfo.InvariantCulture, GitHubLatestReleaseTemplate, owner, repo);
+                string body = HttpGetStringStrict(url, MaxReleaseJsonBytes, HttpTimeoutMs, authToken);
                 JObject obj = JObject.Parse(body);
                 string tag = obj["tag_name"] != null ? obj["tag_name"].Value<string>() : "";
                 if (string.IsNullOrWhiteSpace(tag) || !StrictTagNameRegex.IsMatch(tag.Trim()))
@@ -760,13 +1424,18 @@ public class CPHInline
                 fresh.TagOrRef = tag.Trim();
                 fresh.RemoteVersion = "v" + CleanVersionString(tag.Trim());
                 string htmlUrl = obj["html_url"] != null ? obj["html_url"].Value<string>() : "";
-                fresh.ReleaseUrl = ValidateReleaseUrl(htmlUrl, repo);
+                fresh.ReleaseUrl = ValidateReleaseUrl(htmlUrl, owner, repo);
             }
         }
         catch (WebException wex)
         {
             HttpWebResponse hresp = wex.Response as HttpWebResponse;
-            if (hresp != null && (int)hresp.StatusCode == 404 && normChan == "stable")
+            int code = hresp != null ? (int)hresp.StatusCode : 0;
+            if ((code == 401 || code == 403 || code == 404) && item.IsPrivate && string.IsNullOrEmpty(authToken))
+                fresh.ErrorMessage = "🔒 Privates Repo — Token fehlt (plugins\\" + repo + "\\data\\github_token.txt oder Center-Token)";
+            else if ((code == 401 || code == 403) && item.IsPrivate)
+                fresh.ErrorMessage = "🔒 Kein Zugriff (HTTP " + code + ") — Token-Rechte prüfen (" + tokenSource + ")";
+            else if (code == 404 && normChan == "stable")
                 fresh.ErrorMessage = "Noch kein Stable-Release veröffentlicht (auf DEV wechseln)";
             else
                 fresh.ErrorMessage = SanitizeLogText(wex.Message);
@@ -886,8 +1555,11 @@ public class CPHInline
                 CPH.SetGlobalVar(entry.UpdateChannelVar, normChan, true);
 
             // 3. Invalidate cached remote status for this plugin
+            string owner = entry.GetEffectiveOwner();
             lock (CacheLock)
             {
+                RemoteStatusCache.Remove(owner + "/" + repo + "|stable");
+                RemoteStatusCache.Remove(owner + "/" + repo + "|dev");
                 RemoteStatusCache.Remove(repo + "|stable");
                 RemoteStatusCache.Remove(repo + "|dev");
             }
@@ -1092,9 +1764,10 @@ public class CPHInline
 
     private PackageDownloadResult DownloadPluginPackage(PluginCatalogEntry entry, string channel, bool fullImport, bool forceDownload, PluginRuntimeItem state)
     {
+        string owner = entry != null ? entry.GetEffectiveOwner() : GitHubRepoOwner;
         string repo = entry != null ? (entry.Repo ?? "").Trim() : "";
         string normChan = NormalizeChannel(channel);
-        string fileName = fullImport ? "import.sb" : "update.sb";
+        string fileName = entry != null ? entry.GetPackageFileName(fullImport) : (fullImport ? "import.sb" : "update.sb");
 
         var res = new PackageDownloadResult
         {
@@ -1103,14 +1776,15 @@ public class CPHInline
             FileName = fileName
         };
 
-        if (string.IsNullOrWhiteSpace(repo) || !StrictRepoNameRegex.IsMatch(repo))
+        if (string.IsNullOrWhiteSpace(repo) || !StrictRepoNameRegex.IsMatch(repo) || !StrictOwnerRegex.IsMatch(owner))
         {
-            res.ErrorMessage = "Ungültiger Repository-Name.";
+            res.ErrorMessage = "Ungültiger Owner- oder Repository-Name.";
             return res;
         }
 
         try
         {
+            string authToken = ResolveTokenForRepo(repo, out _);
             PluginRuntimeItem checkItem = state ?? InspectLocalPluginState(entry, normChan);
             CheckPluginRemoteStatus(checkItem, normChan, forceRefresh: true, cacheMinutes: 1);
             if (!string.IsNullOrEmpty(checkItem.RemoteError))
@@ -1137,14 +1811,14 @@ public class CPHInline
                 throw new Exception("Ungültiger Zielordner-Name: " + folderName);
 
             // Download .sb package
-            string fileUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, repo, gitRef, fileName);
-            byte[] fileBytes = HttpGetBytesStrict(fileUrl, MaxImportDownloadBytes, DownloadTimeoutMs, includeAuthToken: true);
+            string fileUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, owner, repo, gitRef, fileName);
+            byte[] fileBytes = HttpGetBytesStrict(fileUrl, MaxImportDownloadBytes, DownloadTimeoutMs, authToken);
 
             // Verify SHA256SUMS
             if (RequireSha256Verification)
             {
-                string sumsUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, repo, gitRef, Sha256SumsFileName);
-                string sumsText = HttpGetStringStrict(sumsUrl, MaxSha256SumsBytes, HttpTimeoutMs, includeAuthToken: true);
+                string sumsUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, owner, repo, gitRef, Sha256SumsFileName);
+                string sumsText = HttpGetStringStrict(sumsUrl, MaxSha256SumsBytes, HttpTimeoutMs, authToken);
                 if (!VerifySha256AgainstSums(fileBytes, fileName, sumsText, out string shaErr))
                     throw new Exception("SHA-256-Prüfung fehlgeschlagen: " + shaErr);
             }
@@ -1159,6 +1833,22 @@ public class CPHInline
             string targetPath = Path.Combine(targetDir, fileName);
             AtomicWriteUtf8(targetPath, payloadText + "\n");
 
+            // On full import, also cache plugin.catalog.json locally if available
+            if (fullImport)
+            {
+                try
+                {
+                    string mfUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, owner, repo, gitRef, PluginManifestFileName);
+                    string mfJson = HttpGetStringStrict(mfUrl, MaxCatalogJsonBytes, HttpTimeoutMs, authToken);
+                    if (!string.IsNullOrWhiteSpace(mfJson))
+                    {
+                        string mfPath = Path.Combine(GetPluginDataDir(repo), PluginManifestFileName);
+                        AtomicWriteUtf8(mfPath, mfJson);
+                    }
+                }
+                catch { }
+            }
+
             if (normChan == "dev" && !string.IsNullOrEmpty(checkItem.RemoteSha) && !string.IsNullOrWhiteSpace(entry.InstalledDevShaVar))
             {
                 try { CPH.SetGlobalVar(entry.InstalledDevShaVar, checkItem.RemoteSha, true); } catch { }
@@ -1167,13 +1857,13 @@ public class CPHInline
             res.Success = true;
             res.FilePath = targetPath;
             res.PayloadText = payloadText;
-            CPH.LogInfo($"{LogTag} Downloaded {repo}/{fileName} ({res.DisplayVersion}) -> {targetPath}");
+            CPH.LogInfo($"{LogTag} Downloaded {owner}/{repo}/{fileName} ({res.DisplayVersion}) -> {targetPath}");
             return res;
         }
         catch (Exception ex)
         {
             res.ErrorMessage = SanitizeLogText(ex.Message);
-            CPH.LogError($"{LogTag} DownloadPluginPackage({repo}/{fileName}) failed: {res.ErrorMessage}");
+            CPH.LogError($"{LogTag} DownloadPluginPackage({owner}/{repo}/{fileName}) failed: {res.ErrorMessage}");
             return res;
         }
     }
@@ -1275,9 +1965,10 @@ public class CPHInline
         return h == "api.github.com" || h == "raw.githubusercontent.com" || h == "github.com" || h.EndsWith(".githubusercontent.com");
     }
 
-    private static string ValidateReleaseUrl(string rawUrl, string repoName)
+    private static string ValidateReleaseUrl(string rawUrl, string owner, string repoName)
     {
-        string fallback = "https://github.com/" + GitHubRepoOwner + "/" + repoName;
+        string cleanOwner = (!string.IsNullOrWhiteSpace(owner) && StrictOwnerRegex.IsMatch(owner.Trim())) ? owner.Trim() : GitHubRepoOwner;
+        string fallback = "https://github.com/" + cleanOwner + "/" + repoName;
         if (string.IsNullOrWhiteSpace(rawUrl)) return fallback;
         try
         {
@@ -1293,16 +1984,28 @@ public class CPHInline
 
     private string HttpGetStringStrict(string url, int maxBytes, int timeoutMs, bool includeAuthToken)
     {
-        byte[] bytes = HttpGetBytesStrict(url, maxBytes, timeoutMs, includeAuthToken);
+        string tok = includeAuthToken ? LoadGitHubToken() : "";
+        return HttpGetStringStrict(url, maxBytes, timeoutMs, tok);
+    }
+
+    private string HttpGetStringStrict(string url, int maxBytes, int timeoutMs, string authToken)
+    {
+        byte[] bytes = HttpGetBytesStrict(url, maxBytes, timeoutMs, authToken);
         return Encoding.UTF8.GetString(bytes);
     }
 
     private byte[] HttpGetBytesStrict(string url, int maxBytes, int timeoutMs, bool includeAuthToken)
     {
+        string tok = includeAuthToken ? LoadGitHubToken() : "";
+        return HttpGetBytesStrict(url, maxBytes, timeoutMs, tok);
+    }
+
+    private byte[] HttpGetBytesStrict(string url, int maxBytes, int timeoutMs, string authToken)
+    {
         try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
 
         string currentUrl = url;
-        string token = includeAuthToken ? LoadGitHubToken() : "";
+        string token = (authToken ?? "").Trim();
 
         for (int hop = 0; hop < 4; hop++)
         {
@@ -1357,17 +2060,48 @@ public class CPHInline
         throw new Exception("Zu viele HTTP-Redirects.");
     }
 
-    private string LoadGitHubToken()
+    // Priority: 1) Plugin's own data\github_token.txt -> 2) Plugin Center data\github_token.txt -> 3) Env var
+    private string ResolveTokenForRepo(string repoName, out string sourceLabel)
     {
+        sourceLabel = "Kein Token";
+        string cleanRepo = (repoName ?? "").Trim();
+        if (!string.IsNullOrEmpty(cleanRepo) && StrictRepoNameRegex.IsMatch(cleanRepo) &&
+            !string.Equals(cleanRepo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+        {
+            string pluginTokPath = Path.Combine(GetPluginDataDir(cleanRepo), GitHubTokenFileName);
+            string pluginTok = ReadSecretFile(pluginTokPath);
+            if (!string.IsNullOrEmpty(pluginTok))
+            {
+                sourceLabel = "Plugin-Token";
+                return pluginTok;
+            }
+        }
+
+        string centerPath = Path.Combine(GetPluginDataDir(GitHubRepoName), GitHubTokenFileName);
+        string centerTok = ReadSecretFile(centerPath);
+        if (!string.IsNullOrEmpty(centerTok))
+        {
+            sourceLabel = "Center-Token";
+            return centerTok;
+        }
+
         try
         {
             string envTok = Environment.GetEnvironmentVariable(GitHubTokenEnvVar);
-            if (!string.IsNullOrWhiteSpace(envTok)) return envTok.Trim();
+            if (!string.IsNullOrWhiteSpace(envTok))
+            {
+                sourceLabel = "Umgebungsvariable";
+                return envTok.Trim();
+            }
         }
         catch { }
 
-        string path = Path.Combine(GetPluginDataDir(GitHubRepoName), GitHubTokenFileName);
-        return ReadSecretFile(path);
+        return "";
+    }
+
+    private string LoadGitHubToken()
+    {
+        return ResolveTokenForRepo(GitHubRepoName, out _);
     }
 
     private static bool ResolveProtectedDataTypes(out Type pdType, out Type scopeType)
@@ -2372,7 +3106,7 @@ public class CPHInline
           <RowDefinition Height=""*""/>
         </Grid.RowDefinitions>
         <WrapPanel Grid.Row=""0"" Orientation=""Horizontal"">
-          <Button x:Name=""Tab1SubBtn0"" Content=""📦 Öffentliche Plugins"" Style=""{StaticResource PrimaryButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
+          <Button x:Name=""Tab1SubBtn0"" Content=""📦 Plugin-Katalog &amp; Lokal"" Style=""{StaticResource PrimaryButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
           <Button x:Name=""Tab1SubBtn1"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""12,5""/>
         </WrapPanel>
 
@@ -2380,23 +3114,44 @@ public class CPHInline
         <Grid x:Name=""Tab1SubPanel0"" Grid.Row=""2"" Visibility=""Visible"">
           <Grid.RowDefinitions>
             <RowDefinition Height=""Auto""/>
-            <RowDefinition Height=""12""/>
+            <RowDefinition Height=""10""/>
             <RowDefinition Height=""*""/>
           </Grid.RowDefinitions>
 
           <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
-            <DockPanel>
-              <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
-                <TextBlock Text=""Standard-Kanal:"" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" Margin=""0,0,6,0""/>
-                <ComboBox x:Name=""CmbDefaultInstallChan"" Width=""110"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,10,0""/>
-                <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Nach Kopieren schließen"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
-                <Button x:Name=""BtnRefreshCatalog"" Content=""🔄 Katalog &amp; Updates prüfen"" Style=""{StaticResource PrimaryButton}"" Padding=""11,6""/>
-              </StackPanel>
-              <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
-                <TextBox x:Name=""TxtPluginSearch"" Width=""200"" Style=""{StaticResource DarkTextBox}"" Margin=""0,0,8,0"" ToolTip=""Nach Name, Repo oder Tag filtern""/>
-                <ComboBox x:Name=""CmbPluginFilter"" Width=""165"" Style=""{StaticResource DarkComboBox}""/>
-              </StackPanel>
-            </DockPanel>
+            <StackPanel>
+              <DockPanel Margin=""0,0,0,8"">
+                <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
+                  <TextBlock Text=""Standard-Kanal:"" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" Margin=""0,0,6,0""/>
+                  <ComboBox x:Name=""CmbDefaultInstallChan"" Width=""96"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,10,0""/>
+                  <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Nach Kopieren schließen"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
+                  <Button x:Name=""BtnRefreshCatalog"" Content=""🔄 Katalog &amp; Updates prüfen"" Style=""{StaticResource PrimaryButton}"" Padding=""11,6""/>
+                </StackPanel>
+                <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+                  <TextBox x:Name=""TxtPluginSearch"" Width=""175"" Style=""{StaticResource DarkTextBox}"" Margin=""0,0,6,0"" ToolTip=""Nach Name, Repo, Owner, Autor oder Tag filtern""/>
+                  <ComboBox x:Name=""CmbPluginFilter"" Width=""165"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,6,0""/>
+                  <ComboBox x:Name=""CmbCategoryFilter"" Width=""150"" Style=""{StaticResource DarkComboBox}""/>
+                </StackPanel>
+              </DockPanel>
+              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,8""/>
+              <DockPanel>
+                <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
+                  <Button x:Name=""BtnAddRepo"" Content=""➕ Link hinzufügen"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+                  <Button x:Name=""BtnAddAndInstallRepo"" Content=""⬇️ Link laden &amp; installieren"" Style=""{StaticResource GreenButton}"" Padding=""10,5""/>
+                </StackPanel>
+                <Grid Margin=""0,0,8,0"">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width=""Auto""/>
+                    <ColumnDefinition Width=""*""/>
+                    <ColumnDefinition Width=""8""/>
+                    <ColumnDefinition Width=""180""/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column=""0"" Text=""🔗 GitHub-Repo:"" Foreground=""#C49BFF"" FontWeight=""SemiBold"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
+                  <TextBox x:Name=""TxtAddRepoUrl"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" ToolTip=""z. B. https://github.com/owner/sbot_meinplugin oder owner/sbot_meinplugin""/>
+                  <PasswordBox x:Name=""PwdAddRepoToken"" Grid.Column=""3"" Style=""{StaticResource DarkPasswordBox}"" ToolTip=""Optionales GitHub-Token für privates Repo (wird DPAPI-verschlüsselt für dieses Plugin gespeichert)""/>
+                </Grid>
+              </DockPanel>
+            </StackPanel>
           </Border>
 
           <ScrollViewer x:Name=""SvPlugins"" Grid.Row=""2"" VerticalScrollBarVisibility=""Auto"" HorizontalScrollBarVisibility=""Disabled"">
@@ -2458,7 +3213,7 @@ public class CPHInline
         </Grid.ColumnDefinitions>
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"" Padding=""10"">
           <DockPanel>
-            <TextBlock DockPanel.Dock=""Top"" Text=""📋 ÖFFENTLICHE PLUGINS"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock DockPanel.Dock=""Top"" Text=""📋 PLUGINS (ÖFFENTLICH &amp; PRIVAT)"" Style=""{StaticResource CardTitleStyle}""/>
             <ListBox x:Name=""ListDetailPlugins"" Background=""Transparent"" BorderThickness=""0""/>
           </DockPanel>
         </Border>
@@ -2467,7 +3222,7 @@ public class CPHInline
             <StackPanel>
               <TextBlock x:Name=""TxtDetailTitle"" Text=""Plugin auswählen..."" FontSize=""18"" FontWeight=""Bold"" Foreground=""#F5F5FF"" Margin=""0,0,0,4""/>
               <TextBlock x:Name=""TxtDetailMeta"" Text="""" Foreground=""#C49BFF"" FontSize=""12"" Margin=""0,0,0,10""/>
-              <TextBlock x:Name=""TxtDetailDesc"" Text=""Wähle links ein öffentliches Plugin aus oder klicke auf einer Kachel auf 'Details'."" Style=""{StaticResource HintStyle}"" FontSize=""13"" Margin=""0,0,0,14""/>
+              <TextBlock x:Name=""TxtDetailDesc"" Text=""Wähle links ein Plugin aus oder klicke auf einer Kachel auf 'Details'."" Style=""{StaticResource HintStyle}"" FontSize=""13"" Margin=""0,0,0,14""/>
               <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
                 <TextBlock x:Name=""TxtDetailStatusBox"" Text=""—"" FontFamily=""Consolas"" FontSize=""12"" Foreground=""#DCDCEB"" TextWrapping=""Wrap""/>
               </Border>
@@ -2479,11 +3234,19 @@ public class CPHInline
                 <Button x:Name=""BtnDetSwitchDev"" Content=""⇄ Auf DEV wechseln &amp; laden"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
                 <Button x:Name=""BtnDetSwitchStable"" Content=""↩️ Rollback auf Stable &amp; laden"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
               </WrapPanel>
-              <WrapPanel>
+              <WrapPanel Margin=""0,0,0,14"">
                 <Button x:Name=""BtnDetOpenGui"" Content=""⚙️ Plugin-Settings öffnen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
                 <Button x:Name=""BtnDetOpenFolder"" Content=""📂 Plugin-Ordner"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
                 <Button x:Name=""BtnDetOpenGitHub"" Content=""🌐 GitHub öffnen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
               </WrapPanel>
+              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+              <TextBlock Text=""🔑 PLUGIN-SPEZIFISCHES GITHUB-TOKEN (FÜR PRIVATE REPOS)"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock Text=""Speichert ein eigenes Fine-Grained Token (DPAPI-verschlüsselt) direkt in plugins\&lt;repo&gt;\data\github_token.txt."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
+                <PasswordBox x:Name=""PwdDetPluginToken"" Grid.Column=""0"" Style=""{StaticResource DarkPasswordBox}""/>
+                <Button x:Name=""BtnDetSavePluginToken"" Grid.Column=""2"" Content=""🔒 Für Plugin speichern"" Style=""{StaticResource DarkButton}""/>
+              </Grid>
             </StackPanel>
           </ScrollViewer>
         </Border>
@@ -2630,7 +3393,7 @@ public class CPHInline
             <StackPanel>
               <CheckBox x:Name=""ChkDebug"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Margin=""0,0,0,12""/>
               <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
-                <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#x0a;• plugins\sbot_plugin_center\data\settings.json&#x0a;• plugins\sbot_plugin_center\data\catalog_cache.json&#x0a;• plugins\sbot_plugin_center\data\backups\ (letzte 10)&#x0a;• plugins\sbot_plugin_center\data\github_token.txt (DPAPI)&#x0a;• plugins\&lt;repo&gt;\updates\&lt;ver|dev-sha&gt;\import.sb | update.sb"" Foreground=""#A9A9C0"" FontSize=""11.5"" TextWrapping=""Wrap""/>
+                <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#x0a;• plugins\sbot_plugin_center\data\settings.json&#x0a;• plugins\sbot_plugin_center\data\catalog_cache.json&#x0a;• plugins\sbot_plugin_center\data\custom_sources.json&#x0a;• plugins\sbot_plugin_center\data\backups\ (letzte 10)&#x0a;• plugins\&lt;repo&gt;\data\github_token.txt (DPAPI pro Plugin)&#x0a;• plugins\&lt;repo&gt;\data\plugin.catalog.json (Manifest-Cache)&#x0a;• plugins\&lt;repo&gt;\updates\&lt;ver|dev-sha&gt;\import.sb | update.sb"" Foreground=""#A9A9C0"" FontSize=""11.5"" TextWrapping=""Wrap""/>
               </Border>
             </StackPanel>
           </DockPanel>
@@ -2727,6 +3490,11 @@ public class CPHInline
             var tab1SubPanel1 = (Grid)win.FindName("Tab1SubPanel1");
             var txtPluginSearch = (TextBox)win.FindName("TxtPluginSearch");
             var cmbPluginFilter = (ComboBox)win.FindName("CmbPluginFilter");
+            var cmbCategoryFilter = (ComboBox)win.FindName("CmbCategoryFilter");
+            var txtAddRepoUrl = (TextBox)win.FindName("TxtAddRepoUrl");
+            var pwdAddRepoToken = (PasswordBox)win.FindName("PwdAddRepoToken");
+            var btnAddRepo = (Button)win.FindName("BtnAddRepo");
+            var btnAddAndInstallRepo = (Button)win.FindName("BtnAddAndInstallRepo");
             var cmbDefaultInstallChan = (ComboBox)win.FindName("CmbDefaultInstallChan");
             var chkAutoCloseImport = (CheckBox)win.FindName("ChkAutoCloseImport");
             var btnRefreshCatalog = (Button)win.FindName("BtnRefreshCatalog");
@@ -2762,6 +3530,8 @@ public class CPHInline
             var btnDetOpenGui = (Button)win.FindName("BtnDetOpenGui");
             var btnDetOpenFolder = (Button)win.FindName("BtnDetOpenFolder");
             var btnDetOpenGitHub = (Button)win.FindName("BtnDetOpenGitHub");
+            var pwdDetPluginToken = (PasswordBox)win.FindName("PwdDetPluginToken");
+            var btnDetSavePluginToken = (Button)win.FindName("BtnDetSavePluginToken");
 
             // Tab 3 Language controls
             var cmbLang = (ComboBox)win.FindName("CmbLang");
@@ -2812,11 +3582,18 @@ public class CPHInline
             var txtChangelogMeta = (TextBlock)win.FindName("TxtChangelogMeta");
             var pnlChangelogList = (StackPanel)win.FindName("PnlChangelogList");
 
-            cmbPluginFilter.Items.Add("Alle öffentlichen");
+            cmbPluginFilter.Items.Add("Alle Plugins");
             cmbPluginFilter.Items.Add("Installiert");
             cmbPluginFilter.Items.Add("Updates verfügbar");
             cmbPluginFilter.Items.Add("Noch nicht installiert");
+            cmbPluginFilter.Items.Add("Nur öffentlich");
+            cmbPluginFilter.Items.Add("Lokal / Privat 🔒");
+            cmbPluginFilter.Items.Add("Per Link hinzugefügt");
+            cmbPluginFilter.Items.Add("Kompatibel & erfüllt");
             cmbPluginFilter.SelectedIndex = 0;
+
+            cmbCategoryFilter.Items.Add("Alle Kategorien");
+            cmbCategoryFilter.SelectedIndex = 0;
 
             cmbDefaultInstallChan.Items.Add("stable");
             cmbDefaultInstallChan.Items.Add("dev");
@@ -2947,6 +3724,27 @@ public class CPHInline
             Action<PluginCatalogEntry, string, bool, bool> runPluginDownload = delegate(PluginCatalogEntry entry, string channel, bool fullImport, bool force)
             {
                 if (entry == null || isCatalogBusy) return;
+
+                // Warn if requirements/compatibility are not met
+                PluginRuntimeItem matchingItem = null;
+                for (int ci = 0; ci < catalogItems.Count; ci++)
+                {
+                    if (catalogItems[ci] != null && catalogItems[ci].Entry != null &&
+                        string.Equals(catalogItems[ci].Entry.Repo, entry.Repo, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchingItem = catalogItems[ci];
+                        break;
+                    }
+                }
+                if (fullImport && matchingItem != null && !matchingItem.RequirementsMet && matchingItem.MissingRequirements != null && matchingItem.MissingRequirements.Count > 0)
+                {
+                    string reqText = "Für '" + entry.Name + "' sind folgende Voraussetzungen noch nicht erfüllt:\n\n• "
+                        + string.Join("\n• ", matchingItem.MissingRequirements.ToArray())
+                        + "\n\nTrotzdem herunterladen?";
+                    if (MessageBox.Show(win, reqText, "Voraussetzungen prüfen", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                        return;
+                }
+
                 isCatalogBusy = true;
                 string modeName = fullImport ? "import.sb (Neuinstallation)" : "update.sb (Update)";
                 txtStatus.Text = "⬇️ Lade " + entry.Name + " [" + channel.ToUpperInvariant() + "] " + modeName + "...";
@@ -3032,15 +3830,33 @@ public class CPHInline
                 }
 
                 PluginCatalogEntry e = item.Entry;
-                txtDetailTitle.Text = (e.Icon ?? "🧩") + " " + e.Name;
-                txtDetailMeta.Text = GitHubRepoOwner + "/" + e.Repo + "  •  " + e.Category + "  •  Streamer.bot v" + e.MinStreamerBotVersion + "+";
+                string owner = e.GetEffectiveOwner();
+                txtDetailTitle.Text = (e.Icon ?? "🧩") + " " + e.Name + (item.IsPrivate ? "  🔒" : "");
+                txtDetailMeta.Text = owner + "/" + e.Repo + "  •  " + e.Category + "  •  Autor: " + (string.IsNullOrWhiteSpace(e.Author) ? owner : e.Author) + "  •  Lizenz: " + (e.License ?? "MIT") + "  •  SB v" + e.MinStreamerBotVersion + "+";
                 txtDetailDesc.Text = e.Description;
+
+                string tagsText = (e.Tags != null && e.Tags.Count > 0) ? string.Join(", ", e.Tags.ToArray()) : "—";
+                string reqSummary = item.RequirementsMet
+                    ? "✅ Alle Voraussetzungen erfüllt"
+                    : ("⚠️ Fehlt: " + string.Join("; ", item.MissingRequirements.ToArray()));
+                if (e.Requires != null && (e.Requires.Obs || e.Requires.TtsEngine))
+                {
+                    var extras = new List<string>();
+                    if (e.Requires.Obs) extras.Add("OBS");
+                    if (e.Requires.TtsEngine) extras.Add("TTS");
+                    reqSummary += "  (Hinweis: " + string.Join(", ", extras.ToArray()) + ")";
+                }
 
                 var sb = new StringBuilder();
                 sb.AppendLine("Status:              " + (item.IsInstalled ? (item.UpdateAvailable ? "🔴 Update verfügbar" : "🟢 Aktuell / Installiert") : "⚪ Nicht installiert"));
+                sb.AppendLine("Sichtbarkeit:        " + (item.IsPrivate ? "🔒 Privat / Lokal" : "🌐 Öffentlich") + (item.IsCustomSource ? " (Per GitHub-Link)" : ""));
+                sb.AppendLine("Manifest:            " + (item.ManifestLoaded ? "✅ plugin.catalog.json geladen" : "📋 Katalog / Standard-Metadaten"));
+                sb.AppendLine("GitHub-Token:        " + (string.IsNullOrWhiteSpace(item.TokenSource) ? "Kein Token" : item.TokenSource));
                 sb.AppendLine("Installierte Ver.:   " + FormatInstalledVersionDisplay(item));
                 sb.AppendLine("Aktiver Kanal:       " + item.ActiveChannel.ToUpperInvariant());
                 sb.AppendLine("Remote-Version:      " + FormatRemoteVersionDisplay(item));
+                sb.AppendLine("Voraussetzungen:     " + reqSummary);
+                sb.AppendLine("Tags:                " + tagsText);
                 sb.AppendLine("Lokaler Ordner:      " + FormatChatSafePath(item.LocalPluginDir));
                 sb.AppendLine("Settings-GUI Action: " + (string.IsNullOrEmpty(e.OpenGuiAction) ? "—" : e.OpenGuiAction));
                 txtDetailStatusBox.Text = sb.ToString().TrimEnd();
@@ -3055,6 +3871,7 @@ public class CPHInline
                 wpPlugins.Children.Clear();
                 string search = (txtPluginSearch.Text ?? "").Trim();
                 int filterIdx = cmbPluginFilter.SelectedIndex;
+                string selectedCat = cmbCategoryFilter.SelectedItem != null ? cmbCategoryFilter.SelectedItem.ToString() : "Alle Kategorien";
 
                 var filtered = new List<PluginRuntimeItem>();
                 for (int i = 0; i < catalogItems.Count; i++)
@@ -3064,11 +3881,29 @@ public class CPHInline
                     if (filterIdx == 1 && !it.IsInstalled) continue;
                     if (filterIdx == 2 && !(it.IsInstalled && it.UpdateAvailable)) continue;
                     if (filterIdx == 3 && it.IsInstalled) continue;
+                    if (filterIdx == 4 && it.IsPrivate) continue;
+                    if (filterIdx == 5 && !it.IsPrivate) continue;
+                    if (filterIdx == 6 && !it.IsCustomSource) continue;
+                    if (filterIdx == 7 && !(it.CompatibleWithStreamerBot && it.RequirementsMet)) continue;
+
+                    if (selectedCat != "Alle Kategorien" && !string.Equals(it.Entry.Category ?? "", selectedCat, StringComparison.OrdinalIgnoreCase))
+                        continue;
 
                     if (!string.IsNullOrEmpty(search))
                     {
-                        bool match = (it.Entry.Name ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
+                        bool tagMatch = false;
+                        if (it.Entry.Tags != null)
+                        {
+                            for (int ti = 0; ti < it.Entry.Tags.Count; ti++)
+                            {
+                                if ((it.Entry.Tags[ti] ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0) { tagMatch = true; break; }
+                            }
+                        }
+                        bool match = tagMatch
+                            || (it.Entry.Name ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
                             || (it.Entry.Repo ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
+                            || (it.Entry.GetEffectiveOwner() ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
+                            || (it.Entry.Author ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
                             || (it.Entry.Category ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
                             || (it.Entry.Description ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
                         if (!match) continue;
@@ -3081,8 +3916,8 @@ public class CPHInline
                     wpPlugins.Children.Add(new TextBlock
                     {
                         Text = catalogItems.Count == 0
-                            ? "Noch keine öffentlichen Plugins geladen — klicke oben auf „🔄 Katalog & Updates prüfen“."
-                            : "Keine öffentlichen Plugins entsprechen dem aktuellen Filter.",
+                            ? "Noch keine Plugins geladen — klicke oben auf „🔄 Katalog & Updates prüfen“."
+                            : "Keine Plugins entsprechen dem aktuellen Filter.",
                         Foreground = brush(154, 154, 176),
                         Margin = new Thickness(6, 12, 6, 12)
                     });
@@ -3093,6 +3928,7 @@ public class CPHInline
                 {
                     PluginRuntimeItem it = filtered[i];
                     PluginCatalogEntry e = it.Entry;
+                    string owner = e.GetEffectiveOwner();
 
                     SolidColorBrush statusBg = !it.IsInstalled ? brush(34, 34, 46) : (it.UpdateAvailable ? brush(46, 22, 27) : brush(20, 43, 32));
                     SolidColorBrush statusBd = !it.IsInstalled ? brush(68, 68, 88) : (it.UpdateAvailable ? brush(239, 68, 68) : brush(34, 197, 94));
@@ -3115,6 +3951,34 @@ public class CPHInline
                     var badges = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
                     DockPanel.SetDock(badges, Dock.Right);
 
+                    if (it.IsPrivate)
+                    {
+                        badges.Children.Add(new Border
+                        {
+                            Background = brush(46, 29, 64),
+                            BorderBrush = brush(168, 85, 247),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(9),
+                            Padding = new Thickness(6, 1, 6, 1),
+                            Margin = new Thickness(0, 0, 5, 0),
+                            ToolTip = "Privates / lokales Repository (Token-Quelle: " + (it.TokenSource ?? "Kein Token") + ")",
+                            Child = new TextBlock { Text = "🔒 PRIVAT", Foreground = brush(216, 180, 254), FontSize = 10, FontWeight = FontWeights.Bold }
+                        });
+                    }
+                    if (!it.RequirementsMet && it.MissingRequirements != null && it.MissingRequirements.Count > 0)
+                    {
+                        badges.Children.Add(new Border
+                        {
+                            Background = brush(46, 36, 20),
+                            BorderBrush = brush(245, 158, 11),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(9),
+                            Padding = new Thickness(6, 1, 6, 1),
+                            Margin = new Thickness(0, 0, 5, 0),
+                            ToolTip = "Fehlende Voraussetzungen:\n• " + string.Join("\n• ", it.MissingRequirements.ToArray()),
+                            Child = new TextBlock { Text = "⚠️ REQ", Foreground = brush(252, 211, 77), FontSize = 10, FontWeight = FontWeights.Bold }
+                        });
+                    }
                     badges.Children.Add(new Border
                     {
                         Background = isDev ? brush(58, 43, 18) : brush(20, 50, 34),
@@ -3147,12 +4011,15 @@ public class CPHInline
                     });
                     root.Children.Add(topRow);
 
-                    // Repo & Category line
+                    // Owner/Repo & Category line
+                    string metaLine = owner + "/" + e.Repo + "  •  " + e.Category + "  •  SB v" + e.MinStreamerBotVersion + "+";
+                    if (it.IsCustomSource) metaLine += "  •  🔗 Link";
                     root.Children.Add(new TextBlock
                     {
-                        Text = e.Repo + "  •  " + e.Category,
+                        Text = metaLine,
                         Foreground = brush(154, 154, 176),
                         FontSize = 11,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
                         Margin = new Thickness(0, 0, 0, 6)
                     });
 
@@ -3313,9 +4180,22 @@ public class CPHInline
                         txtHeaderCatalogInfo.Text = catStatus;
                         txtStatus.Text = "✅ " + catStatus;
 
+                        string prevCat = cmbCategoryFilter.SelectedItem != null ? cmbCategoryFilter.SelectedItem.ToString() : "Alle Kategorien";
+                        isBindingUi = true;
+                        cmbCategoryFilter.Items.Clear();
+                        cmbCategoryFilter.Items.Add("Alle Kategorien");
+                        for (int i = 0; i < catalogItems.Count; i++)
+                        {
+                            string cat = (catalogItems[i].Entry.Category ?? "").Trim();
+                            if (!string.IsNullOrEmpty(cat) && !cmbCategoryFilter.Items.Contains(cat))
+                                cmbCategoryFilter.Items.Add(cat);
+                        }
+                        cmbCategoryFilter.SelectedItem = cmbCategoryFilter.Items.Contains(prevCat) ? prevCat : "Alle Kategorien";
+                        isBindingUi = false;
+
                         listDetailPlugins.Items.Clear();
                         for (int i = 0; i < catalogItems.Count; i++)
-                            listDetailPlugins.Items.Add((catalogItems[i].Entry.Icon ?? "🧩") + " " + catalogItems[i].Entry.Name);
+                            listDetailPlugins.Items.Add((catalogItems[i].Entry.Icon ?? "🧩") + " " + catalogItems[i].Entry.Name + (catalogItems[i].IsPrivate ? " 🔒" : ""));
                         if (catalogItems.Count > 0 && selectedDetailItem == null)
                         {
                             listDetailPlugins.SelectedIndex = 0;
@@ -3326,8 +4206,48 @@ public class CPHInline
                 });
             };
 
+            Action<bool> addRepoFromLinkAsync = delegate(bool installImmediately)
+            {
+                if (isCatalogBusy) return;
+                string rawUrl = (txtAddRepoUrl.Text ?? "").Trim();
+                string optTok = (pwdAddRepoToken.Password ?? "").Trim();
+                string defChan = working.DefaultInstallChannel;
+                isCatalogBusy = true;
+                txtStatus.Text = "🔗 Prüfe GitHub-Repository " + rawUrl + "...";
+
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    bool ok = AddOrInspectCustomRepoSource(rawUrl, optTok, defChan, out PluginRuntimeItem added, out string msg);
+                    win.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        isCatalogBusy = false;
+                        if (isWindowClosed) return;
+                        if (!ok)
+                        {
+                            txtStatus.Text = "❌ " + msg;
+                            MessageBox.Show(win, msg, "GitHub-Repository hinzufügen", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            return;
+                        }
+                        txtAddRepoUrl.Clear();
+                        pwdAddRepoToken.Clear();
+                        txtStatus.Text = msg;
+                        if (installImmediately && added != null && added.Entry != null)
+                        {
+                            runPluginDownload(added.Entry, defChan, true, true);
+                        }
+                        else
+                        {
+                            refreshCatalogAsync(true);
+                        }
+                    }));
+                });
+            };
+
             txtPluginSearch.TextChanged += delegate { if (!isBindingUi) renderPluginCards(); };
             cmbPluginFilter.SelectionChanged += delegate { if (!isBindingUi) renderPluginCards(); };
+            cmbCategoryFilter.SelectionChanged += delegate { if (!isBindingUi) renderPluginCards(); };
+            btnAddRepo.Click += delegate { addRepoFromLinkAsync(false); };
+            btnAddAndInstallRepo.Click += delegate { addRepoFromLinkAsync(true); };
             cmbDefaultInstallChan.SelectionChanged += delegate
             {
                 if (isBindingUi) return;
@@ -3355,7 +4275,30 @@ public class CPHInline
                 }
             };
             btnDetOpenFolder.Click += delegate { if (selectedDetailItem != null) openFolderSafe(selectedDetailItem.LocalPluginDir); };
-            btnDetOpenGitHub.Click += delegate { if (selectedDetailItem != null) openUrlSafe("https://github.com/" + GitHubRepoOwner + "/" + selectedDetailItem.Entry.Repo); };
+            btnDetOpenGitHub.Click += delegate
+            {
+                if (selectedDetailItem != null && selectedDetailItem.Entry != null)
+                    openUrlSafe("https://github.com/" + selectedDetailItem.Entry.GetEffectiveOwner() + "/" + selectedDetailItem.Entry.Repo);
+            };
+            btnDetSavePluginToken.Click += delegate
+            {
+                if (selectedDetailItem == null || selectedDetailItem.Entry == null) return;
+                string rawTok = (pwdDetPluginToken.Password ?? "").Trim();
+                if (string.IsNullOrEmpty(rawTok)) return;
+                string repo = selectedDetailItem.Entry.Repo;
+                try
+                {
+                    SaveSecretFile(Path.Combine(GetPluginDataDir(repo), GitHubTokenFileName), rawTok);
+                    pwdDetPluginToken.Clear();
+                    txtStatus.Text = "🔐 Token für " + repo + " DPAPI-verschlüsselt gespeichert — prüfe neu...";
+                    refreshCatalogAsync(true);
+                }
+                catch (Exception ex)
+                {
+                    txtStatus.Text = "❌ " + SanitizeLogText(ex.Message);
+                    MessageBox.Show(win, SanitizeLogText(ex.Message), "Plugin-Token", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            };
 
             // Tab 1.1: Live Variables Editor
             List<PluginVarDescriptor> allVars = GetKnownPluginVariables();
@@ -3697,14 +4640,19 @@ public class CPHInline
             {
                 int instCount = 0;
                 int updCount = 0;
+                int privCount = 0;
+                int customCount = 0;
                 for (int i = 0; i < catalogItems.Count; i++)
                 {
                     if (catalogItems[i].IsInstalled) instCount++;
                     if (catalogItems[i].IsInstalled && catalogItems[i].UpdateAvailable) updCount++;
+                    if (catalogItems[i].IsPrivate) privCount++;
+                    if (catalogItems[i].IsCustomSource) customCount++;
                 }
                 var sb = new StringBuilder();
                 sb.AppendLine("Plugin Center Version:  v" + ScriptVersion + " (" + working.UpdateChannel.ToUpperInvariant() + ")");
-                sb.AppendLine("Öffentliche Plugins:    " + catalogItems.Count);
+                sb.AppendLine("Streamer.bot Version:   v" + DetectStreamerBotVersion());
+                sb.AppendLine("Plugins gesamt:         " + catalogItems.Count + " (" + privCount + " privat/lokal 🔒, " + customCount + " per Link)");
                 sb.AppendLine("Lokal installiert:      " + instCount);
                 sb.AppendLine("Updates verfügbar:      " + updCount);
                 sb.AppendLine("Standard-Install-Kanal: " + working.DefaultInstallChannel.ToUpperInvariant());

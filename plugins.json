@@ -1,171 +1,451 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "owner": "neoshadow02",
   "plugins": [
     {
+      "owner": "neoshadow02",
       "repo": "sbot_plugin_center",
       "name": "Plugin Center",
       "icon": "🧩",
       "category": "System & Management",
-      "description": "Zentraler Plugin-Manager & Installer für alle öffentlichen sbot_*-Plugins inkl. Update-Prüfung, 1-Klick-Installation und Stable/Dev-Switch.",
+      "description": "Zentraler Plugin-Manager & Installer für öffentliche und lokal/private sbot_*-Plugins inkl. plugin.catalog.json, per-Plugin-Token, GitHub-Link-Installation, Update-Prüfung und Stable/Dev-Switch.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "1.1.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_plugin_center/main/plugin.catalog.json",
       "openGuiAction": "[Plugin Center] - Settings GUI - Open GUI",
       "scriptVersionVar": "PLUGINCENTER_script_version",
       "updateChannelVar": "PLUGINCENTER_update_channel",
       "installedDevShaVar": "PLUGINCENTER_installed_dev_sha",
       "languageVar": "PLUGINCENTER_language",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["system", "installer", "updater", "gui"]
+      "tags": [
+        "system",
+        "installer",
+        "updater",
+        "gui"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_rewardmenu",
       "name": "Reward Menu Controller",
       "icon": "🎛️",
       "category": "Twitch Rewards",
       "description": "Verschachtelbare Kanalpunkte-Submenüs, Live-Simulator und ID-erhaltendes Umbenennen (01_ / Zero-Width) für exakte Twitch-Sortierung.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "1.0.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_rewardmenu/main/plugin.catalog.json",
       "openGuiAction": "[Reward Menu] - Settings GUI - Open GUI",
       "scriptVersionVar": "REWARDMENU_script_version",
       "updateChannelVar": "REWARDMENU_update_channel",
       "installedDevShaVar": "REWARDMENU_installed_dev_sha",
       "languageVar": "REWARDMENU_language",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["twitch", "rewards", "menu", "sorting"]
+      "tags": [
+        "twitch",
+        "rewards",
+        "menu",
+        "sorting"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_overlay_zelda",
       "name": "Zelda Overlay Suite",
       "icon": "🛡️",
       "category": "Overlays & Visuals",
       "description": "Interaktives Zelda-Overlay (Ocarina, Wind Waker, HUD, Startscreen, Credits, Subathon & Giveaway-Widget) mit WPF Settings-GUI.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "2.0.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_overlay_zelda/main/plugin.catalog.json",
       "openGuiAction": "[Zelda Overlay] - Settings GUI - Open GUI",
       "scriptVersionVar": "OVERLAY_script_version",
       "updateChannelVar": "OVERLAY_update_channel",
       "installedDevShaVar": "OVERLAY_installed_dev_sha",
       "languageVar": "OVERLAY_overlayLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": true,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": true,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["overlay", "zelda", "browser-source", "hud"]
+      "tags": [
+        "overlay",
+        "zelda",
+        "browser-source",
+        "hud"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_subathon",
       "name": "Subathon Timer",
       "icon": "⏱️",
       "category": "Stream Events",
       "description": "Flexibler Subathon-Countdown-Timer mit Event-Zeitgutschrift/-abzug, Caps, Pausenfunktion und nativer Settings-GUI.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "1.1.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_subathon/main/plugin.catalog.json",
       "openGuiAction": "[Subathon] - Settings GUI - Open GUI",
       "scriptVersionVar": "SUBATHON_script_version",
       "updateChannelVar": "SUBATHON_update_channel",
       "installedDevShaVar": "SUBATHON_installed_dev_sha",
       "languageVar": "SUBATHON_subathonLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["subathon", "timer", "events"]
+      "tags": [
+        "subathon",
+        "timer",
+        "events"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_giveaway",
       "name": "Giveaway Manager",
       "icon": "🎁",
       "category": "Community & Games",
       "description": "Komplettes Giveaway-System mit Ticket-Multiplikatoren, Sub-Bonus, Ausschlusslisten, Auslosung und Settings-GUI.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "2.1.0",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_giveaway/main/plugin.catalog.json",
       "openGuiAction": "[Giveaway] - Settings GUI - Open GUI",
       "scriptVersionVar": "GIVEAWAY_script_version",
       "updateChannelVar": "GIVEAWAY_giveawayUpdateChannel",
       "installedDevShaVar": "GIVEAWAY_installed_dev_sha",
       "languageVar": "GIVEAWAY_giveawayLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["giveaway", "raffle", "community"]
+      "tags": [
+        "giveaway",
+        "raffle",
+        "community"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_bankheist",
       "name": "Bankheist Minigame",
       "icon": "💰",
       "category": "Community & Games",
       "description": "Interaktives Chat-Minigame (Banküberfall) mit Gruppen-Chancen, Cooldowns, Rängen und mehrsprachigen Story-Texten.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "3.0.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_bankheist/main/plugin.catalog.json",
       "openGuiAction": "[Bankheist] - Settings GUI - Open GUI",
       "scriptVersionVar": "heist_script_version",
       "updateChannelVar": "heist_update_channel",
       "installedDevShaVar": "heist_installed_dev_sha",
       "languageVar": "heistLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["minigame", "chat", "points"]
+      "tags": [
+        "minigame",
+        "chat",
+        "points"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_multirank",
       "name": "MultiRank & Punkte-System",
       "icon": "🏆",
       "category": "Community & Games",
       "description": "Mehrere unabhängige Rang- und Punktesysteme mit Leaderboards, Export/Import und MixItUp-Migration.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "2.0.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_multirank/main/plugin.catalog.json",
       "openGuiAction": "[Multirank] - Settings GUI - Open GUI",
       "scriptVersionVar": "MULTIRANK_script_version",
       "updateChannelVar": "MULTIRANK_updateChannel",
       "installedDevShaVar": "MULTIRANK_installed_dev_sha",
       "languageVar": "MULTIRANK_multirankLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["ranks", "points", "leaderboard"]
+      "tags": [
+        "ranks",
+        "points",
+        "leaderboard"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_ai_chat",
       "name": "AI Chat Assistant",
       "icon": "🤖",
       "category": "Chat & Automation",
       "description": "KI-gestützter Chat-Assistent mit konfigurierbaren Persönlichkeiten, Cooldowns, Filtern und sicherer API-Key-Verwaltung.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "1.1.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_ai_chat/main/plugin.catalog.json",
       "openGuiAction": "[AI Chat] - Settings GUI - Open GUI",
       "scriptVersionVar": "AICHAT_script_version",
       "updateChannelVar": "AICHAT_aiChatUpdateChannel",
       "installedDevShaVar": "AICHAT_installed_dev_sha",
       "languageVar": "AICHAT_aiChatLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["ai", "chat", "bot"]
+      "tags": [
+        "ai",
+        "chat",
+        "bot"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_counter",
       "name": "Universal Counter",
       "icon": "🔢",
       "category": "Utilities",
       "description": "Beliebig viele benutzerdefinierte Stream-Zähler (Tode, Siege, Wins) inkl. Textdatei-Export für OBS und Settings-GUI.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "2.0.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_counter/main/plugin.catalog.json",
       "openGuiAction": "[Counter] - Settings GUI - Open GUI",
       "scriptVersionVar": "SBOT_COUNTER_script_version",
       "updateChannelVar": "SBOT_COUNTER_counterUpdateChannel",
       "installedDevShaVar": "SBOT_COUNTER_installed_dev_sha",
       "languageVar": "SBOT_COUNTER_counterLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["counter", "obs", "utility"]
+      "tags": [
+        "counter",
+        "obs",
+        "utility"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_stringreplace",
       "name": "String Replace & Filter",
       "icon": "✂️",
       "category": "Utilities",
       "description": "Regelbasierte Textersetzung und Wörterbuch-Filter für TTS, Overlays und Chat-Nachrichten.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "2.0.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_stringreplace/main/plugin.catalog.json",
       "openGuiAction": "[String Replace] - Settings GUI - Open GUI",
       "scriptVersionVar": "STRREPLACE_script_version",
       "updateChannelVar": "STRREPLACE_strReplaceUpdateChannel",
       "installedDevShaVar": "STRREPLACE_installed_dev_sha",
       "languageVar": "STRREPLACE_strReplaceLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": true,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["filter", "tts", "text", "utility"]
+      "tags": [
+        "filter",
+        "tts",
+        "text",
+        "utility"
+      ]
     },
     {
+      "owner": "neoshadow02",
       "repo": "sbot_excel_key_manager",
       "name": "Excel Key Manager",
       "icon": "🔑",
       "category": "Utilities",
       "description": "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper an Giveaway-Gewinner.",
+      "author": "neoshadow02",
+      "license": "MIT",
+      "version": "1.0.0-dev",
+      "visibility": "public",
+      "manifestUrl": "https://raw.githubusercontent.com/neoshadow02/sbot_excel_key_manager/main/plugin.catalog.json",
       "openGuiAction": "[Excel Key Manager] - Settings GUI - Open GUI",
       "scriptVersionVar": "SBOT_EXCEL_script_version",
       "updateChannelVar": "SBOT_EXCEL_excelUpdateChannel",
       "installedDevShaVar": "SBOT_EXCEL_installed_dev_sha",
       "languageVar": "SBOT_EXCEL_excelLanguage",
+      "requires": {
+        "plugins": [],
+        "obs": false,
+        "ttsEngine": false,
+        "os": "windows"
+      },
+      "channels": {
+        "stable": "main",
+        "dev": "dev"
+      },
+      "packages": {
+        "import": "import.sb",
+        "update": "update.sb",
+        "sums": "SHA256SUMS"
+      },
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
-      "tags": ["keys", "excel", "giveaway", "whisper"]
+      "tags": [
+        "keys",
+        "excel",
+        "giveaway",
+        "whisper"
+      ]
     }
   ]
 }
