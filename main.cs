@@ -26,7 +26,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.2.0-dev";
+    private const string ScriptVersion = "1.3.0-dev";
     private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_plugin_center";
@@ -136,6 +136,8 @@ public class CPHInline
         public bool UpdateNotifyChat { get; set; } = true;
         public bool DebugMode { get; set; } = false;
         public string Language { get; set; } = "de";
+        public string UninstallCleanupMode { get; set; } = "ask"; // "ask" | "auto_restart" | "wait_exit" | "manual"
+        public bool DeleteUserVarsOnUninstall { get; set; } = false;
         public Dictionary<string, string> CustomMessages { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public PluginCenterSettings()
@@ -149,6 +151,8 @@ public class CPHInline
             UpdateNotifyChat = true;
             DebugMode = false;
             Language = "de";
+            UninstallCleanupMode = "ask";
+            DeleteUserVarsOnUninstall = false;
             CustomMessages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
 
@@ -175,6 +179,9 @@ public class CPHInline
             if (CatalogCacheMinutes > 120) CatalogCacheMinutes = 120;
             UpdateChannel = string.Equals((UpdateChannel ?? "").Trim(), "stable", StringComparison.OrdinalIgnoreCase) ? "stable" : "dev";
             Language = string.IsNullOrWhiteSpace(Language) ? "de" : Language.Trim().ToLowerInvariant();
+            string um = (UninstallCleanupMode ?? "ask").Trim().ToLowerInvariant();
+            if (um != "ask" && um != "auto_restart" && um != "wait_exit" && um != "manual") um = "ask";
+            UninstallCleanupMode = um;
             if (CustomMessages == null)
                 CustomMessages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             else
@@ -216,6 +223,7 @@ public class CPHInline
         public string UpdateChannel { get; set; } = "";
         public string InstalledDevSha { get; set; } = "";
         public string Language { get; set; } = "";
+        public List<string> UserVars { get; set; } = new List<string>();
     }
 
     private class PluginCatalogEntry
@@ -243,7 +251,16 @@ public class CPHInline
         public PluginPackages Packages { get; set; } = null;
         public bool HasOverlay { get; set; } = false;
         public string MinStreamerBotVersion { get; set; } = "1.0.7";
+        public string StreamerBotVersionRange { get; set; } = ">=1.0.7 <2.0.0";
         public List<string> Tags { get; set; } = new List<string>();
+
+        public string GetEffectiveStreamerBotRange()
+        {
+            if (!string.IsNullOrWhiteSpace(StreamerBotVersionRange))
+                return StreamerBotVersionRange.Trim();
+            string minV = CleanVersionString(MinStreamerBotVersion);
+            return string.IsNullOrEmpty(minV) ? ">=1.0.7 <2.0.0" : (">=" + minV);
+        }
 
         public string GetEffectiveOwner()
         {
@@ -347,6 +364,8 @@ public class CPHInline
         public bool RequirementsMet { get; set; } = true;
         public List<string> MissingRequirements { get; set; } = new List<string>();
         public bool CompatibleWithStreamerBot { get; set; } = true;
+        public bool HasLocalImportCache { get; set; }
+        public string LocalImportSbPath { get; set; } = "";
         public string InstalledVersion { get; set; } = "";
         public string InstalledDevSha { get; set; } = "";
         public string ActiveChannel { get; set; } = "stable";
@@ -406,6 +425,34 @@ public class CPHInline
         public string DefaultValue { get; set; }
         public string Description { get; set; }
         public bool Persisted { get; set; }
+    }
+
+    private class PluginUninstallPlan
+    {
+        public string Repo { get; set; } = "";
+        public string PluginName { get; set; } = "";
+        public string PluginDir { get; set; } = "";
+        public bool HasLocalImportSb { get; set; }
+        public string LocalImportSbPath { get; set; } = "";
+        public List<string> ActionIds { get; set; } = new List<string>();
+        public List<string> ActionNames { get; set; } = new List<string>();
+        public List<string> ActionGroups { get; set; } = new List<string>();
+        public List<string> CommandIds { get; set; } = new List<string>();
+        public List<string> CommandNames { get; set; } = new List<string>();
+        public List<string> TimerIds { get; set; } = new List<string>();
+        public List<string> TimerNames { get; set; } = new List<string>();
+        public List<string> QueueIds { get; set; } = new List<string>();
+        public List<string> GlobalVarKeys { get; set; } = new List<string>();
+        public List<string> UserVarKeys { get; set; } = new List<string>();
+    }
+
+    private class LegacyVarMigrationItem
+    {
+        public string Repo { get; set; } = "";
+        public string OldKey { get; set; } = "";
+        public string NewKey { get; set; } = "";
+        public object Value { get; set; }
+        public bool TargetAlreadyExists { get; set; }
     }
 
     // =========================================================================
@@ -1103,6 +1150,113 @@ public class CPHInline
         return "1.0.7";
     }
 
+    // Composer-style version range matcher: supports ||, space/comma AND, >=, <=, >, <, =, ^, ~, wildcard (*)
+    private static bool IsVersionMatchingRange(string actualVersion, string rangeSpec)
+    {
+        string cleanActual = CleanVersionString(actualVersion);
+        if (string.IsNullOrEmpty(cleanActual)) return true;
+        string spec = (rangeSpec ?? "").Trim();
+        if (string.IsNullOrEmpty(spec) || spec == "*") return true;
+
+        string[] orGroups = spec.Split(new string[] { "||" }, StringSplitOptions.RemoveEmptyEntries);
+        for (int oi = 0; oi < orGroups.Length; oi++)
+        {
+            string grp = orGroups[oi].Trim();
+            if (string.IsNullOrEmpty(grp)) continue;
+            string[] tokens = grp.Split(new char[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            bool allMatch = true;
+            for (int ti = 0; ti < tokens.Length; ti++)
+            {
+                if (!MatchSingleVersionConstraint(cleanActual, tokens[ti].Trim()))
+                {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (allMatch) return true;
+        }
+        return false;
+    }
+
+    private static bool MatchSingleVersionConstraint(string cleanActual, string token)
+    {
+        if (string.IsNullOrEmpty(token) || token == "*") return true;
+
+        if (token.StartsWith(">=", StringComparison.Ordinal))
+            return CompareSemanticVersions(cleanActual, CleanVersionString(token.Substring(2))) >= 0;
+        if (token.StartsWith("<=", StringComparison.Ordinal))
+            return CompareSemanticVersions(cleanActual, CleanVersionString(token.Substring(2))) <= 0;
+        if (token.StartsWith(">", StringComparison.Ordinal))
+            return CompareSemanticVersions(cleanActual, CleanVersionString(token.Substring(1))) > 0;
+        if (token.StartsWith("<", StringComparison.Ordinal))
+            return CompareSemanticVersions(cleanActual, CleanVersionString(token.Substring(1))) < 0;
+        if (token.StartsWith("==", StringComparison.Ordinal))
+            return CompareSemanticVersions(cleanActual, CleanVersionString(token.Substring(2))) == 0;
+        if (token.StartsWith("=", StringComparison.Ordinal))
+            return CompareSemanticVersions(cleanActual, CleanVersionString(token.Substring(1))) == 0;
+
+        if (token.StartsWith("^", StringComparison.Ordinal))
+        {
+            string baseV = CleanVersionString(token.Substring(1));
+            if (string.IsNullOrEmpty(baseV)) return true;
+            int[] p = ParseSemVerParts(baseV);
+            string upper = p[0] > 0
+                ? ((p[0] + 1) + ".0.0")
+                : (p[1] > 0 ? ("0." + (p[1] + 1) + ".0") : ("0.0." + (p[2] + 1)));
+            return CompareSemanticVersions(cleanActual, baseV) >= 0 && CompareSemanticVersions(cleanActual, upper) < 0;
+        }
+
+        if (token.StartsWith("~", StringComparison.Ordinal))
+        {
+            string baseV = CleanVersionString(token.Substring(1));
+            if (string.IsNullOrEmpty(baseV)) return true;
+            int[] p = ParseSemVerParts(baseV);
+            string upper = p[0] + "." + (p[1] + 1) + ".0";
+            return CompareSemanticVersions(cleanActual, baseV) >= 0 && CompareSemanticVersions(cleanActual, upper) < 0;
+        }
+
+        if (token.EndsWith(".*", StringComparison.Ordinal))
+        {
+            string prefix = token.Substring(0, token.Length - 2).TrimStart('v', 'V');
+            return cleanActual.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase) || string.Equals(cleanActual, prefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Bare version (e.g. "1.0.7") behaves as >=1.0.7 for backwards compatibility
+        string bare = CleanVersionString(token);
+        if (string.IsNullOrEmpty(bare)) return true;
+        return CompareSemanticVersions(cleanActual, bare) >= 0;
+    }
+
+    private static int[] ParseSemVerParts(string cleanVer)
+    {
+        int[] res = new int[] { 0, 0, 0 };
+        if (string.IsNullOrWhiteSpace(cleanVer)) return res;
+        string[] parts = cleanVer.Split('.');
+        for (int i = 0; i < Math.Min(3, parts.Length); i++)
+        {
+            int.TryParse(parts[i], out res[i]);
+        }
+        return res;
+    }
+
+    private static bool IsProtectedCurrencyOrPointsVar(string varName)
+    {
+        string k = (varName ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(k)) return true;
+        string[] protectedTokens = new string[]
+        {
+            "points", "point", "rupees", "rupee", "rubin", "coins", "coin",
+            "currency", "money", "gold", "balance", "wallet", "bank",
+            "xp", "exp", "level", "rank", "score", "loyalty", "bits", "watchtime", "hours"
+        };
+        for (int i = 0; i < protectedTokens.Length; i++)
+        {
+            if (k == protectedTokens[i] || k.EndsWith("_" + protectedTokens[i], StringComparison.Ordinal) || k.StartsWith(protectedTokens[i] + "_", StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
     private static void EvaluateCompatibilityAndRequirements(IList<PluginRuntimeItem> items, string streamerBotVersion)
     {
         if (items == null) return;
@@ -1119,15 +1273,15 @@ public class CPHInline
             if (it == null || it.Entry == null) continue;
             it.MissingRequirements = new List<string>();
 
-            // Check MinStreamerBotVersion
-            string minSb = CleanVersionString(it.Entry.MinStreamerBotVersion);
-            if (!string.IsNullOrEmpty(minSb) && !string.IsNullOrEmpty(streamerBotVersion))
-                it.CompatibleWithStreamerBot = CompareSemanticVersions(streamerBotVersion, minSb) >= 0;
+            // Check Composer-style Streamer.bot version range
+            string sbRange = it.Entry.GetEffectiveStreamerBotRange();
+            if (!string.IsNullOrEmpty(sbRange) && !string.IsNullOrEmpty(streamerBotVersion))
+                it.CompatibleWithStreamerBot = IsVersionMatchingRange(streamerBotVersion, sbRange);
             else
                 it.CompatibleWithStreamerBot = true;
 
             if (!it.CompatibleWithStreamerBot)
-                it.MissingRequirements.Add("Streamer.bot >= " + minSb + " (erkannt: " + streamerBotVersion + ")");
+                it.MissingRequirements.Add("Streamer.bot " + sbRange + " erforderlich (erkannt: v" + streamerBotVersion + ")");
 
             // Check plugin dependencies (e.g. "sbot_counter>=1.0.0" or "sbot_counter")
             if (it.Entry.Requires != null && it.Entry.Requires.Plugins != null)
@@ -1647,7 +1801,629 @@ public class CPHInline
         }
         catch { }
 
+        // Check for locally cached import.sb (enables reinstall without re-downloading)
+        string localSb = FindLatestLocalImportSb(repo);
+        if (!string.IsNullOrEmpty(localSb))
+        {
+            item.HasLocalImportCache = true;
+            item.LocalImportSbPath = localSb;
+        }
+
         return item;
+    }
+
+    // =========================================================================
+    // PLUGIN UNINSTALL ENGINE, POST-EXIT CLEANUP HELPER & LEGACY VAR MIGRATION
+    // =========================================================================
+    private static string FindLatestLocalImportSb(string repo)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(repo) || !StrictRepoNameRegex.IsMatch(repo.Trim())) return "";
+            string updDir = GetPluginUpdatesDir(repo.Trim());
+            if (!Directory.Exists(updDir)) return "";
+            string[] files = Directory.GetFiles(updDir, "import.sb", SearchOption.AllDirectories);
+            string latest = "";
+            DateTime latestWrite = DateTime.MinValue;
+            for (int i = 0; i < files.Length; i++)
+            {
+                DateTime wt = File.GetLastWriteTimeUtc(files[i]);
+                if (wt > latestWrite) { latestWrite = wt; latest = files[i]; }
+            }
+            return latest;
+        }
+        catch { return ""; }
+    }
+
+    private static List<Tuple<string, string, string>> GetLegacyGlobalVarPrefixRules()
+    {
+        // Tuple: (Repo, LegacyPrefix, UnifiedPrefix)
+        return new List<Tuple<string, string, string>>
+        {
+            Tuple.Create("sbot_plugin_center", "PLUGINCENTER_", "sbot_plugin_center_"),
+            Tuple.Create("sbot_rewardmenu", "REWARDMENU_", "sbot_rewardmenu_"),
+            Tuple.Create("sbot_overlay_zelda", "OVERLAY_", "sbot_overlay_zelda_"),
+            Tuple.Create("sbot_subathon", "SUBATHON_", "sbot_subathon_"),
+            Tuple.Create("sbot_giveaway", "GIVEAWAY_", "sbot_giveaway_"),
+            Tuple.Create("sbot_bankheist", "heist_", "sbot_bankheist_"),
+            Tuple.Create("sbot_multirank", "MULTIRANK_", "sbot_multirank_"),
+            Tuple.Create("sbot_ai_chat", "AICHAT_", "sbot_ai_chat_"),
+            Tuple.Create("sbot_counter", "SBOT_COUNTER_", "sbot_counter_"),
+            Tuple.Create("sbot_stringreplace", "STRREPLACE_", "sbot_stringreplace_"),
+            Tuple.Create("sbot_excel_key_manager", "SBOT_EXCEL_", "sbot_excel_key_manager_")
+        };
+    }
+
+    private List<Tuple<string, object>> ReadAllGlobalVariablesSafe(bool persisted)
+    {
+        var result = new List<Tuple<string, object>>();
+        try
+        {
+            MethodInfo mi = CPH.GetType().GetMethod("GetGlobalVarValues", new Type[] { typeof(bool) });
+            if (mi == null) return result;
+            object rawList = mi.Invoke(CPH, new object[] { persisted });
+            var enumerable = rawList as System.Collections.IEnumerable;
+            if (enumerable == null) return result;
+            foreach (object item in enumerable)
+            {
+                if (item == null) continue;
+                Type t = item.GetType();
+                PropertyInfo pName = t.GetProperty("VariableName") ?? t.GetProperty("Name") ?? t.GetProperty("Key");
+                PropertyInfo pVal = t.GetProperty("Value");
+                if (pName == null) continue;
+                string k = pName.GetValue(item, null) as string;
+                object v = pVal != null ? pVal.GetValue(item, null) : null;
+                if (!string.IsNullOrWhiteSpace(k))
+                    result.Add(Tuple.Create(k.Trim(), v));
+            }
+        }
+        catch { }
+        return result;
+    }
+
+    private List<LegacyVarMigrationItem> ScanLegacyGlobalVariables()
+    {
+        var items = new List<LegacyVarMigrationItem>();
+        List<Tuple<string, object>> allVars = ReadAllGlobalVariablesSafe(true);
+        if (allVars.Count == 0) return items;
+
+        var existingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < allVars.Count; i++) existingKeys.Add(allVars[i].Item1);
+
+        List<Tuple<string, string, string>> rules = GetLegacyGlobalVarPrefixRules();
+        for (int i = 0; i < allVars.Count; i++)
+        {
+            string key = allVars[i].Item1;
+            object val = allVars[i].Item2;
+            if (IsProtectedCurrencyOrPointsVar(key)) continue;
+
+            // Special legacy key without underscore: heistLanguage -> sbot_bankheist_language
+            if (string.Equals(key, "heistLanguage", StringComparison.OrdinalIgnoreCase))
+            {
+                string nk = "sbot_bankheist_language";
+                items.Add(new LegacyVarMigrationItem
+                {
+                    Repo = "sbot_bankheist",
+                    OldKey = key,
+                    NewKey = nk,
+                    Value = val,
+                    TargetAlreadyExists = existingKeys.Contains(nk)
+                });
+                continue;
+            }
+
+            for (int ri = 0; ri < rules.Count; ri++)
+            {
+                string legacyPrefix = rules[ri].Item2;
+                string newPrefix = rules[ri].Item3;
+                if (key.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    string suffix = key.Substring(legacyPrefix.Length);
+                    if (string.IsNullOrWhiteSpace(suffix)) break;
+                    string newKey = newPrefix + suffix;
+                    if (!string.Equals(key, newKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        items.Add(new LegacyVarMigrationItem
+                        {
+                            Repo = rules[ri].Item1,
+                            OldKey = key,
+                            NewKey = newKey,
+                            Value = val,
+                            TargetAlreadyExists = existingKeys.Contains(newKey)
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        return items;
+    }
+
+    private bool MigrateLegacyGlobalVariables(bool removeOldKeys, out string backupPath, out string summary)
+    {
+        backupPath = "";
+        summary = "";
+        List<LegacyVarMigrationItem> items = ScanLegacyGlobalVariables();
+        if (items.Count == 0)
+        {
+            summary = "Keine Legacy-Global-Variablen zur Migration gefunden.";
+            return true;
+        }
+
+        try
+        {
+            // 1. Write JSON backup before touching any global variable
+            string bakDir = GetPluginBackupsDir(GitHubRepoName);
+            Directory.CreateDirectory(bakDir);
+            backupPath = Path.Combine(bakDir, "global_var_migration_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".json");
+            AtomicWriteUtf8(backupPath, JsonConvert.SerializeObject(items, Formatting.Indented));
+
+            int migrated = 0;
+            int skippedExisting = 0;
+            int removedOld = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                LegacyVarMigrationItem it = items[i];
+                if (IsProtectedCurrencyOrPointsVar(it.OldKey) || IsProtectedCurrencyOrPointsVar(it.NewKey)) continue;
+
+                if (!it.TargetAlreadyExists)
+                {
+                    CPH.SetGlobalVar(it.NewKey, it.Value ?? "", true);
+                    migrated++;
+                }
+                else
+                {
+                    skippedExisting++;
+                }
+
+                if (removeOldKeys)
+                {
+                    try { CPH.UnsetGlobalVar(it.OldKey, true); removedOld++; } catch { }
+                }
+            }
+
+            summary = "Migration abgeschlossen: " + migrated + " kopiert, " + skippedExisting + " bereits vorhanden"
+                + (removeOldKeys ? (", " + removedOld + " alte Keys entfernt") : " (alte Keys zur Sicherheit behalten)")
+                + ".\nBackup: " + FormatChatSafePath(backupPath);
+            CPH.LogInfo($"{LogTag} {summary}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            summary = "Migration fehlgeschlagen: " + SanitizeLogText(ex.Message);
+            CPH.LogError($"{LogTag} MigrateLegacyGlobalVariables error: {summary}");
+            return false;
+        }
+    }
+
+    private PluginUninstallPlan BuildPluginUninstallPlan(PluginRuntimeItem item)
+    {
+        var plan = new PluginUninstallPlan();
+        if (item == null || item.Entry == null || string.IsNullOrWhiteSpace(item.Entry.Repo))
+            return plan;
+
+        string repo = item.Entry.Repo.Trim();
+        plan.Repo = repo;
+        plan.PluginName = string.IsNullOrWhiteSpace(item.Entry.Name) ? repo : item.Entry.Name;
+        plan.PluginDir = GetPluginBaseDir(repo);
+
+        var actionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var actionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var actionGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var commandIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var commandNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var timerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var timerNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queueIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var globalKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var userVarKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Standard group prefix per sbot_* naming convention
+        actionGroups.Add("[" + repo + "]");
+
+        // 1. Parse latest local import.sb if present to get exact GUIDs & names
+        string sbPath = FindLatestLocalImportSb(repo);
+        if (!string.IsNullOrEmpty(sbPath) && File.Exists(sbPath))
+        {
+            plan.HasLocalImportSb = true;
+            plan.LocalImportSbPath = sbPath;
+            try
+            {
+                string b64 = File.ReadAllText(sbPath, Encoding.UTF8).Trim();
+                byte[] raw = Convert.FromBase64String(b64);
+                if (raw.Length >= 10 && raw[0] == 'S' && raw[1] == 'B' && raw[2] == 'A' && raw[3] == 'E')
+                {
+                    using (var ms = new MemoryStream(raw, 4, raw.Length - 4))
+                    using (var gz = new GZipStream(ms, CompressionMode.Decompress))
+                    using (var outMs = new MemoryStream())
+                    {
+                        byte[] buf = new byte[8192];
+                        int r; int tot = 0;
+                        while ((r = gz.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            tot += r;
+                            if (tot > MaxImportDecompressedBytes) break;
+                            outMs.Write(buf, 0, r);
+                        }
+                        string json = Encoding.UTF8.GetString(outMs.ToArray());
+                        JObject root = JObject.Parse(json);
+                        JToken data = root["data"];
+                        if (data != null)
+                        {
+                            if (data["actions"] is JArray actions)
+                            {
+                                foreach (JToken a in actions)
+                                {
+                                    string id = a["id"] != null ? (a["id"].Value<string>() ?? "").Trim() : "";
+                                    string nm = a["name"] != null ? (a["name"].Value<string>() ?? "").Trim() : "";
+                                    string grp = a["group"] != null ? (a["group"].Value<string>() ?? "").Trim() : "";
+                                    if (!string.IsNullOrEmpty(id)) actionIds.Add(id);
+                                    if (!string.IsNullOrEmpty(nm)) actionNames.Add(nm);
+                                    if (!string.IsNullOrEmpty(grp)) actionGroups.Add(grp);
+                                }
+                            }
+                            if (data["commands"] is JArray commands)
+                            {
+                                foreach (JToken c in commands)
+                                {
+                                    string id = c["id"] != null ? (c["id"].Value<string>() ?? "").Trim() : "";
+                                    string nm = c["name"] != null ? (c["name"].Value<string>() ?? "").Trim() : "";
+                                    if (!string.IsNullOrEmpty(id)) commandIds.Add(id);
+                                    if (!string.IsNullOrEmpty(nm)) commandNames.Add(nm);
+                                }
+                            }
+                            if (data["timers"] is JArray timers)
+                            {
+                                foreach (JToken tm in timers)
+                                {
+                                    string id = tm["id"] != null ? (tm["id"].Value<string>() ?? "").Trim() : "";
+                                    string nm = tm["name"] != null ? (tm["name"].Value<string>() ?? "").Trim() : "";
+                                    if (!string.IsNullOrEmpty(id)) timerIds.Add(id);
+                                    if (!string.IsNullOrEmpty(nm)) timerNames.Add(nm);
+                                }
+                            }
+                            if (data["queues"] is JArray queues)
+                            {
+                                foreach (JToken q in queues)
+                                {
+                                    string id = q["id"] != null ? (q["id"].Value<string>() ?? "").Trim() : "";
+                                    if (!string.IsNullOrEmpty(id)) queueIds.Add(id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // 2. Collect Global Variables belonging to this plugin (manifest vars + unified + legacy prefixes)
+        PluginCatalogEntry e = item.Entry;
+        string[] explicitVars = new string[] { e.ScriptVersionVar, e.UpdateChannelVar, e.InstalledDevShaVar, e.LanguageVar };
+        for (int i = 0; i < explicitVars.Length; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitVars[i]) && !IsProtectedCurrencyOrPointsVar(explicitVars[i]))
+                globalKeys.Add(explicitVars[i].Trim());
+        }
+
+        var matchPrefixes = new List<string>();
+        matchPrefixes.Add(repo + "_");
+        List<Tuple<string, string, string>> prefixRules = GetLegacyGlobalVarPrefixRules();
+        for (int i = 0; i < prefixRules.Count; i++)
+        {
+            if (string.Equals(prefixRules[i].Item1, repo, StringComparison.OrdinalIgnoreCase))
+            {
+                matchPrefixes.Add(prefixRules[i].Item2);
+                matchPrefixes.Add(prefixRules[i].Item3);
+            }
+        }
+
+        bool[] persistedModes = new bool[] { true, false };
+        for (int pm = 0; pm < persistedModes.Length; pm++)
+        {
+            List<Tuple<string, object>> liveVars = ReadAllGlobalVariablesSafe(persistedModes[pm]);
+            for (int vi = 0; vi < liveVars.Count; vi++)
+            {
+                string k = liveVars[vi].Item1;
+                if (IsProtectedCurrencyOrPointsVar(k)) continue;
+                for (int pi = 0; pi < matchPrefixes.Count; pi++)
+                {
+                    if (k.StartsWith(matchPrefixes[pi], StringComparison.OrdinalIgnoreCase))
+                    {
+                        globalKeys.Add(k);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 3. Collect declared technical UserVars (strictly excluding protected points/currency vars)
+        if (e.Vars != null && e.Vars.UserVars != null)
+        {
+            for (int ui = 0; ui < e.Vars.UserVars.Count; ui++)
+            {
+                string uk = (e.Vars.UserVars[ui] ?? "").Trim();
+                if (!string.IsNullOrEmpty(uk) && !IsProtectedCurrencyOrPointsVar(uk))
+                    userVarKeys.Add(uk);
+            }
+        }
+
+        plan.ActionIds = new List<string>(actionIds);
+        plan.ActionNames = new List<string>(actionNames);
+        plan.ActionGroups = new List<string>(actionGroups);
+        plan.CommandIds = new List<string>(commandIds);
+        plan.CommandNames = new List<string>(commandNames);
+        plan.TimerIds = new List<string>(timerIds);
+        plan.TimerNames = new List<string>(timerNames);
+        plan.QueueIds = new List<string>(queueIds);
+        plan.GlobalVarKeys = new List<string>(globalKeys);
+        plan.UserVarKeys = new List<string>(userVarKeys);
+        return plan;
+    }
+
+    private static bool DeletePluginFolderSafe(string repo, out string error)
+    {
+        error = "";
+        string cleanRepo = (repo ?? "").Trim();
+        if (string.IsNullOrEmpty(cleanRepo) || !StrictRepoNameRegex.IsMatch(cleanRepo))
+        {
+            error = "Ungültiger Plugin-Ordnername.";
+            return false;
+        }
+        if (string.Equals(cleanRepo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Plugin Center kann sich nicht selbst löschen.";
+            return false;
+        }
+
+        string pluginsRoot = Path.GetFullPath(Path.Combine(GetStreamerBotRootDir(), PluginsRootFolderName));
+        if (!pluginsRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+            pluginsRoot += Path.DirectorySeparatorChar;
+        string targetDir = Path.GetFullPath(GetPluginBaseDir(cleanRepo));
+
+        if (!targetDir.StartsWith(pluginsRoot, StringComparison.OrdinalIgnoreCase) || string.Equals(targetDir, pluginsRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Sicherheitsblock: Zielpfad liegt außerhalb von plugins\\.";
+            return false;
+        }
+
+        try
+        {
+            if (Directory.Exists(targetDir))
+                Directory.Delete(targetDir, true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "Ordner konnte nicht vollständig gelöscht werden: " + SanitizeLogText(ex.Message);
+            return false;
+        }
+    }
+
+    private static bool LaunchPostExitCleanupHelper(PluginUninstallPlan plan, bool autoRestart, out string scriptPath, out string error)
+    {
+        scriptPath = "";
+        error = "";
+        try
+        {
+            string sbRoot = GetStreamerBotRootDir();
+            int pid = Process.GetCurrentProcess().Id;
+            string token = Guid.NewGuid().ToString("N");
+            string planPath = Path.Combine(Path.GetTempPath(), "sbot_uninstall_plan_" + token + ".json");
+            scriptPath = Path.Combine(Path.GetTempPath(), "sbot_uninstall_helper_" + token + ".ps1");
+
+            var helperPayload = new
+            {
+                repo = plan.Repo,
+                groupPrefix = "[" + plan.Repo + "]",
+                actionIds = plan.ActionIds,
+                actionGroups = plan.ActionGroups,
+                commandIds = plan.CommandIds,
+                timerIds = plan.TimerIds,
+                queueIds = plan.QueueIds
+            };
+            AtomicWriteUtf8(planPath, JsonConvert.SerializeObject(helperPayload, Formatting.Indented));
+
+            string psCode =
+@"param([int]$SbPid, [string]$SbRoot, [string]$PlanJson, [int]$AutoRestart)
+$ErrorActionPreference = 'SilentlyContinue'
+for ($w = 0; $w -lt 600; $w++) {
+    $p = Get-Process -Id $SbPid -ErrorAction SilentlyContinue
+    if (-not $p) { break }
+    Start-Sleep -Milliseconds 500
+}
+Start-Sleep -Milliseconds 800
+if (-not (Test-Path $PlanJson)) { exit 0 }
+$plan = Get-Content $PlanJson -Raw -Encoding UTF8 | ConvertFrom-Json
+$dataDir = Join-Path $SbRoot 'data'
+if (Test-Path $dataDir) {
+    $ts = (Get-Date).ToUniversalTime().ToString('yyyyMMdd_HHmmss')
+    $bakDir = Join-Path (Join-Path $dataDir 'backups') ('uninstall_' + $plan.repo + '_' + $ts)
+    New-Item -ItemType Directory -Path $bakDir -Force | Out-Null
+    foreach ($f in @('actions.json','commands.json','timers.json','queues.json','settings.json')) {
+        $fp = Join-Path $dataDir $f
+        if (Test-Path $fp) { Copy-Item $fp (Join-Path $bakDir $f) -Force }
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $aIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($x in $plan.actionIds) { [void]$aIds.Add($x) }
+    $cIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($x in $plan.commandIds) { [void]$cIds.Add($x) }
+    $tIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($x in $plan.timerIds) { [void]$tIds.Add($x) }
+    $qIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($x in $plan.queueIds) { [void]$qIds.Add($x) }
+    $gPrefix = [string]$plan.groupPrefix
+
+    $actFile = Join-Path $dataDir 'actions.json'
+    if (Test-Path $actFile) {
+        $j = [System.IO.File]::ReadAllText($actFile, $utf8) | ConvertFrom-Json
+        if ($j.actions) {
+            $j.actions = @($j.actions | Where-Object {
+                $idMatch = $_.id -and $aIds.Contains([string]$_.id)
+                $grpMatch = $_.group -and ([string]$_.group).StartsWith($gPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+                -not ($idMatch -or $grpMatch)
+            })
+        }
+        if ($j.queues) {
+            $j.queues = @($j.queues | Where-Object { -not ($_.id -and $qIds.Contains([string]$_.id)) })
+        }
+        [System.IO.File]::WriteAllText($actFile, ($j | ConvertTo-Json -Depth 32), $utf8)
+    }
+    $cmdFile = Join-Path $dataDir 'commands.json'
+    if (Test-Path $cmdFile) {
+        $j = [System.IO.File]::ReadAllText($cmdFile, $utf8) | ConvertFrom-Json
+        if ($j.commands) {
+            $j.commands = @($j.commands | Where-Object {
+                $idMatch = $_.id -and $cIds.Contains([string]$_.id)
+                $grpMatch = $_.group -and ([string]$_.group).StartsWith($gPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+                -not ($idMatch -or $grpMatch)
+            })
+            [System.IO.File]::WriteAllText($cmdFile, ($j | ConvertTo-Json -Depth 32), $utf8)
+        }
+    }
+    $tmrFile = Join-Path $dataDir 'timers.json'
+    if (Test-Path $tmrFile) {
+        $j = [System.IO.File]::ReadAllText($tmrFile, $utf8) | ConvertFrom-Json
+        if ($j.timers) {
+            $j.timers = @($j.timers | Where-Object { -not ($_.id -and $tIds.Contains([string]$_.id)) })
+            [System.IO.File]::WriteAllText($tmrFile, ($j | ConvertTo-Json -Depth 32), $utf8)
+        }
+    }
+}
+Remove-Item $PlanJson -Force -ErrorAction SilentlyContinue
+if ($AutoRestart -eq 1) {
+    $exe = Join-Path $SbRoot 'Streamer.bot.exe'
+    if (Test-Path $exe) { Start-Process -FilePath $exe -WorkingDirectory $SbRoot }
+}
+Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+";
+            AtomicWriteUtf8(scriptPath, psCode);
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = "-NoProfile -WindowStyle Hidden -File \"" + scriptPath + "\" -SbPid " + pid + " -SbRoot \"" + sbRoot.TrimEnd('\\') + "\" -PlanJson \"" + planPath + "\" -AutoRestart " + (autoRestart ? "1" : "0"),
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            Process.Start(psi);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = SanitizeLogText(ex.Message);
+            return false;
+        }
+    }
+
+    private bool ExecutePluginUninstall(PluginUninstallPlan plan, bool deletePluginFolder, string effectiveCleanupMode, bool deleteUserVars, out bool shouldCloseStreamerBot, out string summary)
+    {
+        shouldCloseStreamerBot = false;
+        summary = "";
+        if (plan == null || string.IsNullOrWhiteSpace(plan.Repo))
+        {
+            summary = "Ungültiger Deinstallationsplan.";
+            return false;
+        }
+        if (string.Equals(plan.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+        {
+            summary = "Plugin Center kann nicht über sich selbst deinstalliert werden.";
+            return false;
+        }
+
+        var sb = new StringBuilder();
+        int unsetGlobals = 0;
+        int unsetUserVars = 0;
+        int disabledActions = 0;
+        int disabledTimers = 0;
+
+        // 1. Unset all identified plugin Global Variables (persisted + temporary)
+        for (int i = 0; i < plan.GlobalVarKeys.Count; i++)
+        {
+            string k = plan.GlobalVarKeys[i];
+            if (IsProtectedCurrencyOrPointsVar(k)) continue;
+            try { CPH.UnsetGlobalVar(k, true); unsetGlobals++; } catch { }
+            try { CPH.UnsetGlobalVar(k, false); } catch { }
+        }
+
+        // 2. Danger Zone: optionally unset declared technical UserVars (never points/currency!)
+        if (deleteUserVars && plan.UserVarKeys.Count > 0)
+        {
+            MethodInfo unsetAll = CPH.GetType().GetMethod("UnsetAllUsersVar", new Type[] { typeof(string), typeof(bool) });
+            if (unsetAll != null)
+            {
+                for (int i = 0; i < plan.UserVarKeys.Count; i++)
+                {
+                    string uk = plan.UserVarKeys[i];
+                    if (IsProtectedCurrencyOrPointsVar(uk)) continue;
+                    try { unsetAll.Invoke(CPH, new object[] { uk, true }); unsetUserVars++; } catch { }
+                    try { unsetAll.Invoke(CPH, new object[] { uk, false }); } catch { }
+                }
+            }
+        }
+
+        // 3. Disable plugin actions & timers immediately so nothing triggers anymore
+        MethodInfo disAct = CPH.GetType().GetMethod("DisableAction", new Type[] { typeof(string) });
+        if (disAct != null)
+        {
+            for (int i = 0; i < plan.ActionNames.Count; i++)
+            {
+                try { disAct.Invoke(CPH, new object[] { plan.ActionNames[i] }); disabledActions++; } catch { }
+            }
+        }
+        MethodInfo disTmr = CPH.GetType().GetMethod("DisableTimer", new Type[] { typeof(string) });
+        if (disTmr != null)
+        {
+            for (int i = 0; i < plan.TimerNames.Count; i++)
+            {
+                try { disTmr.Invoke(CPH, new object[] { plan.TimerNames[i] }); disabledTimers++; } catch { }
+            }
+        }
+
+        sb.AppendLine("✅ Global Variables entfernt: " + unsetGlobals);
+        if (deleteUserVars) sb.AppendLine("⚠️ User-Variablen entfernt: " + unsetUserVars + " (Währungen/Points geschützt)");
+        if (disabledActions > 0 || disabledTimers > 0)
+            sb.AppendLine("⏸️ Sofort deaktiviert: " + disabledActions + " Action(s), " + disabledTimers + " Timer");
+
+        // 4. Launch Post-Exit Cleanup Helper for Actions/Commands/Timers/Queues
+        if (effectiveCleanupMode == "auto_restart" || effectiveCleanupMode == "wait_exit")
+        {
+            bool autoRestart = (effectiveCleanupMode == "auto_restart");
+            if (LaunchPostExitCleanupHelper(plan, autoRestart, out _, out string helperErr))
+            {
+                shouldCloseStreamerBot = autoRestart;
+                sb.AppendLine(autoRestart
+                    ? "🔄 Post-Exit-Helper aktiv: Streamer.bot wird beendet, Backup angelegt, Actions/Commands/Timers entfernt und neu gestartet."
+                    : "⏳ Post-Exit-Helper wartet im Hintergrund, bis du Streamer.bot beendest (legt dann Backup an und entfernt Actions/Commands/Timers).");
+            }
+            else
+            {
+                sb.AppendLine("⚠️ Post-Exit-Helper konnte nicht gestartet werden: " + helperErr);
+            }
+        }
+        else
+        {
+            sb.AppendLine("ℹ️ Manueller Modus: Bitte in Streamer.bot die Gruppe(n) [" + plan.Repo + "] ... per Rechtsklick löschen.");
+        }
+
+        // 5. Mode 1 vs Mode 2: Delete or keep plugins\<repo>\ folder
+        if (deletePluginFolder)
+        {
+            if (DeletePluginFolderSafe(plan.Repo, out string delErr))
+                sb.AppendLine("🔥 Plugin-Ordner vollständig gelöscht: plugins\\" + plan.Repo);
+            else
+                sb.AppendLine("⚠️ " + delErr);
+        }
+        else
+        {
+            sb.AppendLine("📁 Plugin-Ordner behalten (plugins\\" + plan.Repo + ") — Reinstallation ohne Download möglich.");
+        }
+
+        lock (CacheLock) { RemoteStatusCache.Clear(); }
+        summary = sb.ToString().TrimEnd();
+        CPH.LogInfo($"{LogTag} Uninstall {plan.Repo} (deleteFolder={deletePluginFolder}, mode={effectiveCleanupMode}): {summary}");
+        return true;
     }
 
     private void CheckPluginRemoteStatus(PluginRuntimeItem item, string channel, bool forceRefresh, int cacheMinutes)
@@ -3609,6 +4385,13 @@ public class CPHInline
                 <Button x:Name=""BtnDetOpenGitHub"" Content=""🌐 GitHub öffnen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
               </WrapPanel>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+              <TextBlock Text=""🗑️ DEINSTALLATION &amp; LOKALE REINSTALLATION"" Style=""{StaticResource CardTitleStyle}""/>
+              <WrapPanel Margin=""0,0,0,14"">
+                <Button x:Name=""BtnDetReinstallLocal"" Content=""♻️ Lokal reinstallieren (ohne Download)"" Style=""{StaticResource GreenButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetUninstallKeepDir"" Content=""🗑️ Aus Streamer.bot entfernen (Ordner behalten)"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetUninstallFull"" Content=""🔥 Vollständig deinstallieren (inkl. Ordner)"" Style=""{StaticResource DangerButton}"" Margin=""0,0,8,8""/>
+              </WrapPanel>
+              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
               <TextBlock Text=""🔑 PLUGIN-SPEZIFISCHES GITHUB-TOKEN (FÜR PRIVATE REPOS)"" Style=""{StaticResource CardTitleStyle}""/>
               <TextBlock Text=""Speichert ein eigenes Fine-Grained Token (DPAPI-verschlüsselt) direkt in plugins\&lt;repo&gt;\data\github_token.txt."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
               <Grid>
@@ -3738,6 +4521,12 @@ public class CPHInline
               <Button x:Name=""BtnReloadSettings"" Content=""🔄 settings.json neu laden"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
               <Button x:Name=""BtnOpenGitHub"" Content=""🌐 GitHub öffnen"" Style=""{StaticResource DarkButton}""/>
             </StackPanel>
+            <Border x:Name=""BdLegacyVarBanner"" DockPanel.Dock=""Top"" Visibility=""Collapsed"" Background=""#2E2414"" BorderBrush=""#F59E0B"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""10,8"" Margin=""0,0,0,10"">
+              <DockPanel>
+                <Button x:Name=""BtnMigrateLegacyVars"" DockPanel.Dock=""Right"" Content=""🔄 Migrieren"" Style=""{StaticResource AmberButton}"" Padding=""10,4"" Margin=""10,0,0,0"" VerticalAlignment=""Center""/>
+                <TextBlock x:Name=""TxtLegacyVarBannerMsg"" Text=""Legacy-Global-Variablen erkannt"" Foreground=""#FDE68A"" FontSize=""11.5"" TextWrapping=""Wrap"" VerticalAlignment=""Center""/>
+              </DockPanel>
+            </Border>
             <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
               <TextBlock x:Name=""TxtLiveBox"" Text="""" FontFamily=""Consolas"" FontSize=""12"" Foreground=""#DCDCEB"" TextWrapping=""Wrap""/>
             </Border>
@@ -3762,12 +4551,23 @@ public class CPHInline
               <Button x:Name=""BtnOpenBackupsDir"" Grid.Row=""2"" Grid.Column=""0"" Content=""🗂️ Backups-Ordner"" Style=""{StaticResource DarkButton}""/>
               <Button x:Name=""BtnMigrate"" Grid.Row=""2"" Grid.Column=""2"" Content=""📋 Katalog-Cache leeren"" Style=""{StaticResource AmberButton}""/>
             </Grid>
-            <StackPanel>
-              <CheckBox x:Name=""ChkDebug"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Margin=""0,0,0,12""/>
-              <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
-                <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#x0a;• plugins\sbot_plugin_center\data\settings.json&#x0a;• plugins\sbot_plugin_center\data\catalog_cache.json&#x0a;• plugins\sbot_plugin_center\data\custom_sources.json&#x0a;• plugins\sbot_plugin_center\data\backups\ (letzte 10)&#x0a;• plugins\&lt;repo&gt;\data\github_token.txt (DPAPI pro Plugin)&#x0a;• plugins\&lt;repo&gt;\data\plugin.catalog.json (Manifest-Cache)&#x0a;• plugins\&lt;repo&gt;\updates\&lt;ver|dev-sha&gt;\import.sb | update.sb"" Foreground=""#A9A9C0"" FontSize=""11.5"" TextWrapping=""Wrap""/>
-              </Border>
-            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility=""Auto"">
+              <StackPanel>
+                <CheckBox x:Name=""ChkDebug"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Margin=""0,0,0,10""/>
+                <TextBlock Text=""🗑️ Deinstallations-Verhalten (Actions/Commands/Timers):"" Foreground=""#C49BFF"" FontSize=""11.5"" FontWeight=""SemiBold"" Margin=""0,0,0,4""/>
+                <ComboBox x:Name=""CmbUninstallMode"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,0,10""/>
+                <Border Background=""#2E161B"" BorderBrush=""#EF4444"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""10,8"" Margin=""0,0,0,10"">
+                  <StackPanel>
+                    <TextBlock Text=""⚠️ GEFAHRENBEREICH (USER-VARIABLEN)"" Foreground=""#FCA5A5"" FontSize=""11"" FontWeight=""Bold"" Margin=""0,0,0,4""/>
+                    <CheckBox x:Name=""ChkDeleteUserVars"" Content=""Bei Deinstallation auch technische User-Variablen löschen"" Foreground=""#FECACA""/>
+                    <TextBlock Text=""User-Points &amp; Währungen (points, rupees, coins, xp, rank, …) bleiben IMMER geschützt."" Foreground=""#FDA4AF"" FontSize=""10.5"" TextWrapping=""Wrap"" Margin=""20,3,0,0""/>
+                  </StackPanel>
+                </Border>
+                <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
+                  <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#x0a;• plugins\sbot_plugin_center\data\settings.json&#x0a;• plugins\sbot_plugin_center\data\catalog_cache.json&#x0a;• plugins\sbot_plugin_center\data\custom_sources.json&#x0a;• plugins\sbot_plugin_center\data\backups\ (letzte 10)&#x0a;• plugins\&lt;repo&gt;\data\github_token.txt (DPAPI pro Plugin)&#x0a;• plugins\&lt;repo&gt;\data\plugin.catalog.json (Manifest-Cache)&#x0a;• plugins\&lt;repo&gt;\updates\&lt;ver|dev-sha&gt;\import.sb | update.sb"" Foreground=""#A9A9C0"" FontSize=""11.5"" TextWrapping=""Wrap""/>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
           </DockPanel>
         </Border>
       </Grid>
@@ -3919,6 +4719,9 @@ public class CPHInline
             var btnDetOpenGui = (Button)win.FindName("BtnDetOpenGui");
             var btnDetOpenFolder = (Button)win.FindName("BtnDetOpenFolder");
             var btnDetOpenGitHub = (Button)win.FindName("BtnDetOpenGitHub");
+            var btnDetReinstallLocal = (Button)win.FindName("BtnDetReinstallLocal");
+            var btnDetUninstallKeepDir = (Button)win.FindName("BtnDetUninstallKeepDir");
+            var btnDetUninstallFull = (Button)win.FindName("BtnDetUninstallFull");
             var pwdDetPluginToken = (PasswordBox)win.FindName("PwdDetPluginToken");
             var phDetPluginToken = (TextBlock)win.FindName("PhDetPluginToken");
             var btnDetSavePluginToken = (Button)win.FindName("BtnDetSavePluginToken");
@@ -3956,6 +4759,11 @@ public class CPHInline
 
             // Tab 5 System controls
             var chkDebug = (CheckBox)win.FindName("ChkDebug");
+            var cmbUninstallMode = (ComboBox)win.FindName("CmbUninstallMode");
+            var chkDeleteUserVars = (CheckBox)win.FindName("ChkDeleteUserVars");
+            var bdLegacyVarBanner = (Border)win.FindName("BdLegacyVarBanner");
+            var txtLegacyVarBannerMsg = (TextBlock)win.FindName("TxtLegacyVarBannerMsg");
+            var btnMigrateLegacyVars = (Button)win.FindName("BtnMigrateLegacyVars");
             var btnReloadSettings = (Button)win.FindName("BtnReloadSettings");
             var btnOpenGitHub = (Button)win.FindName("BtnOpenGitHub");
             var btnOpenPluginDir = (Button)win.FindName("BtnOpenPluginDir");
@@ -4014,6 +4822,33 @@ public class CPHInline
             cmbDefaultInstallChan.Items.Add("stable");
             cmbDefaultInstallChan.Items.Add("dev");
             cmbDefaultInstallChan.SelectedIndex = 0;
+
+            cmbUninstallMode.Items.Add("Immer fragen (empfohlen)");
+            cmbUninstallMode.Items.Add("Automatisch beenden, aufräumen & neu starten");
+            cmbUninstallMode.Items.Add("Im Hintergrund auf manuelles Beenden warten");
+            cmbUninstallMode.Items.Add("Nur manuell (kein Post-Exit-Helper)");
+            cmbUninstallMode.SelectedIndex = 0;
+
+            Func<string, int> uninstallModeToIdx = delegate(string m)
+            {
+                switch ((m ?? "ask").Trim().ToLowerInvariant())
+                {
+                    case "auto_restart": return 1;
+                    case "wait_exit": return 2;
+                    case "manual": return 3;
+                    default: return 0;
+                }
+            };
+            Func<int, string> idxToUninstallMode = delegate(int idx)
+            {
+                switch (idx)
+                {
+                    case 1: return "auto_restart";
+                    case 2: return "wait_exit";
+                    case 3: return "manual";
+                    default: return "ask";
+                }
+            };
 
             string[] langs = new string[] { "de", "en", "es", "fr", "pt-br", "tr", "nl", "pl", "custom" };
             for (int i = 0; i < langs.Length; i++) cmbLang.Items.Add(langs[i]);
@@ -4159,7 +4994,17 @@ public class CPHInline
                         break;
                     }
                 }
-                if (fullImport && matchingItem != null && !matchingItem.RequirementsMet && matchingItem.MissingRequirements != null && matchingItem.MissingRequirements.Count > 0)
+                if (fullImport && matchingItem != null && !matchingItem.CompatibleWithStreamerBot)
+                {
+                    string incompatMsg = "⚠️ INKOMPATIBLE STREAMER.BOT-VERSION!\n\n"
+                        + "Plugin: " + entry.Name + "\n"
+                        + "Erforderlich: Streamer.bot " + entry.GetEffectiveStreamerBotRange() + "\n"
+                        + "Erkannt: Streamer.bot v" + DetectStreamerBotVersion() + "\n\n"
+                        + "Eine Installation auf dieser Version wird nicht empfohlen und kann zu Fehlern führen.\nTrotzdem auf eigenes Risiko herunterladen?";
+                    if (MessageBox.Show(win, incompatMsg, "Streamer.bot-Versionscheck fehlgeschlagen", MessageBoxButton.YesNo, MessageBoxImage.Error) != MessageBoxResult.Yes)
+                        return;
+                }
+                else if (fullImport && matchingItem != null && !matchingItem.RequirementsMet && matchingItem.MissingRequirements != null && matchingItem.MissingRequirements.Count > 0)
                 {
                     string reqText = "Für '" + entry.Name + "' sind folgende Voraussetzungen noch nicht erfüllt:\n\n• "
                         + string.Join("\n• ", matchingItem.MissingRequirements.ToArray())
@@ -4240,6 +5085,116 @@ public class CPHInline
                 }
             };
 
+            Action<PluginRuntimeItem> runLocalReinstall = delegate(PluginRuntimeItem item)
+            {
+                if (item == null || item.Entry == null) return;
+                string sbPath = !string.IsNullOrEmpty(item.LocalImportSbPath) ? item.LocalImportSbPath : FindLatestLocalImportSb(item.Entry.Repo);
+                if (string.IsNullOrEmpty(sbPath) || !File.Exists(sbPath))
+                {
+                    MessageBox.Show(win, "Keine lokal gespeicherte import.sb gefunden. Bitte regulär herunterladen.", item.Entry.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                if (!item.CompatibleWithStreamerBot)
+                {
+                    if (MessageBox.Show(win,
+                        "⚠️ Streamer.bot-Version (v" + DetectStreamerBotVersion() + ") passt nicht zum erforderlichen Range (" + item.Entry.GetEffectiveStreamerBotRange() + ").\n\nTrotzdem lokal reinstallieren?",
+                        "Versionscheck", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                        return;
+                }
+                try
+                {
+                    string payload = File.ReadAllText(sbPath, Encoding.UTF8).Trim();
+                    if (!ValidateSbPayload(payload, out string sbErr))
+                    {
+                        MessageBox.Show(win, "Lokale import.sb ist ungültig: " + sbErr, item.Entry.Name, MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+                    bool copied = false;
+                    try { Clipboard.SetText(payload); copied = true; } catch { }
+                    string msg = (copied ? "♻️ Lokale import.sb wurde (ohne Download) in die Zwischenablage kopiert!\n\n" : "♻️ Lokale import.sb gefunden:\n\n")
+                        + "Datei: " + FormatChatSafePath(sbPath) + "\n\n"
+                        + "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Import'\n3. Core-Action öffnen → 'Save and Compile'";
+                    txtStatus.Text = "♻️ " + item.Entry.Name + " aus lokalem Cache bereit zum Import.";
+                    MessageBox.Show(win, msg, item.Entry.Name + " — Lokale Reinstallation", MessageBoxButton.OK, MessageBoxImage.Information);
+                    if (working.AutoCloseOnImportCopy)
+                    {
+                        SaveSettingsWithBackup(working, false);
+                        win.Close();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(win, "Lokale Reinstallation fehlgeschlagen: " + SanitizeLogText(ex.Message), item.Entry.Name, MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            };
+
+            Action<PluginRuntimeItem, bool> runPluginUninstall = delegate(PluginRuntimeItem item, bool deletePluginFolder)
+            {
+                if (item == null || item.Entry == null || isCatalogBusy) return;
+                if (string.Equals(item.Entry.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show(win, "Plugin Center kann nicht über sich selbst deinstalliert werden.", "Hinweis", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                PluginUninstallPlan plan = BuildPluginUninstallPlan(item);
+                string modeLabel = deletePluginFolder
+                    ? "🔥 MODUS 1 — VOLLSTÄNDIGE DEINSTALLATION (inkl. Löschen von plugins\\" + plan.Repo + ")"
+                    : "🗑️ MODUS 2 — AUS STREAMER.BOT ENTFERNEN (plugins\\" + plan.Repo + " bleibt für Reinstall erhalten)";
+
+                var preview = new StringBuilder();
+                preview.AppendLine(modeLabel);
+                preview.AppendLine();
+                preview.AppendLine("Plugin: " + plan.PluginName + " (" + plan.Repo + ")");
+                preview.AppendLine("• Global Variables: " + plan.GlobalVarKeys.Count + " (werden sofort gelöscht)");
+                preview.AppendLine("• Actions: " + plan.ActionIds.Count + " | Commands: " + plan.CommandIds.Count + " | Timers: " + plan.TimerIds.Count + " | Queues: " + plan.QueueIds.Count);
+                preview.AppendLine("• Gruppen-Präfix: [" + plan.Repo + "] ...");
+                preview.AppendLine("• Ordner plugins\\" + plan.Repo + ": " + (deletePluginFolder ? "WIRD GELÖSCHT" : "BLEIBT ERHALTEN"));
+                preview.AppendLine();
+                preview.Append("Möchtest du diese Deinstallation jetzt durchführen?");
+
+                if (MessageBox.Show(win, preview.ToString(), "Plugin deinstallieren — " + plan.PluginName, MessageBoxButton.YesNo,
+                    deletePluginFolder ? MessageBoxImage.Warning : MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
+
+                bool confirmUserVars = false;
+                if (working.DeleteUserVarsOnUninstall && plan.UserVarKeys.Count > 0)
+                {
+                    string uvWarn = "⚠️ GEFAHRENBEREICH — EXTRA-BESTÄTIGUNG\n\n"
+                        + "Sollen auch die folgenden " + plan.UserVarKeys.Count + " technischen User-Variablen für ALLE Zuschauer gelöscht werden?\n• "
+                        + string.Join("\n• ", plan.UserVarKeys.ToArray())
+                        + "\n\n(Währungen & Points wie 'points', 'rupees', 'coins', 'xp' bleiben geschützt.)";
+                    confirmUserVars = MessageBox.Show(win, uvWarn, "Gefahrenbereich: User-Variablen löschen?", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+                }
+
+                string effectiveMode = working.UninstallCleanupMode;
+                if (effectiveMode == "ask")
+                {
+                    MessageBoxResult helperChoice = MessageBox.Show(win,
+                        "Um Actions, Commands, Timers und Queues rückstandsfrei aus Streamer.bot zu entfernen, muss ein kurzer Post-Exit-Helper (mit automatischem Backup von data\\*.json) nach dem Beenden von Streamer.bot laufen.\n\n"
+                        + "• JA = Streamer.bot jetzt schließen, aufräumen & automatisch neu starten\n"
+                        + "• NEIN = Helper im Hintergrund warten lassen, bis du Streamer.bot selbst schließt\n"
+                        + "• ABBRECHEN = Kein Helper (nur Global Variables & Ordner; Gruppen manuell in Streamer.bot löschen)",
+                        "Actions/Commands/Timers rückstandsfrei entfernen?", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                    if (helperChoice == MessageBoxResult.Yes) effectiveMode = "auto_restart";
+                    else if (helperChoice == MessageBoxResult.No) effectiveMode = "wait_exit";
+                    else effectiveMode = "manual";
+                }
+
+                ExecutePluginUninstall(plan, deletePluginFolder, effectiveMode, confirmUserVars, out bool shouldCloseSb, out string resSummary);
+                txtStatus.Text = "🗑️ Deinstallation von " + plan.PluginName + " abgeschlossen.";
+                MessageBox.Show(win, resSummary, "Deinstallation — " + plan.PluginName, MessageBoxButton.OK, MessageBoxImage.Information);
+
+                if (shouldCloseSb)
+                {
+                    SaveSettingsWithBackup(working, false);
+                    win.Close();
+                    try { Process.GetCurrentProcess().CloseMainWindow(); } catch { }
+                    return;
+                }
+                refreshCatalogAsync(false);
+            };
+
             bindDetailPanel = delegate(PluginRuntimeItem item)
             {
                 selectedDetailItem = item;
@@ -4279,14 +5234,20 @@ public class CPHInline
                 sb.AppendLine("Aktiver Kanal:       " + item.ActiveChannel.ToUpperInvariant());
                 sb.AppendLine("Remote-Version:      " + FormatRemoteVersionDisplay(item));
                 sb.AppendLine("Voraussetzungen:     " + reqSummary);
+                sb.AppendLine("SB-Versionsrange:    " + e.GetEffectiveStreamerBotRange() + " (erkannt: v" + DetectStreamerBotVersion() + ")");
+                sb.AppendLine("Lokaler Import-Cache:" + (item.HasLocalImportCache ? (" ✅ " + FormatChatSafePath(item.LocalImportSbPath)) : " —"));
                 sb.AppendLine("Tags:                " + tagsText);
                 sb.AppendLine("Lokaler Ordner:      " + FormatChatSafePath(item.LocalPluginDir));
                 sb.AppendLine("Settings-GUI Action: " + (string.IsNullOrEmpty(e.OpenGuiAction) ? "—" : e.OpenGuiAction));
                 txtDetailStatusBox.Text = sb.ToString().TrimEnd();
 
+                bool isSelfItem = string.Equals(e.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase);
                 btnDetUpdate.IsEnabled = item.IsInstalled;
                 btnDetOpenGui.IsEnabled = item.IsInstalled && !string.IsNullOrEmpty(e.OpenGuiAction);
                 btnDetOpenFolder.IsEnabled = Directory.Exists(item.LocalPluginDir);
+                btnDetReinstallLocal.IsEnabled = item.HasLocalImportCache;
+                btnDetUninstallKeepDir.IsEnabled = item.IsInstalled && !isSelfItem;
+                btnDetUninstallFull.IsEnabled = (item.IsInstalled || Directory.Exists(item.LocalPluginDir)) && !isSelfItem;
             };
 
             renderPluginCards = delegate
@@ -4391,7 +5352,21 @@ public class CPHInline
                             Child = new TextBlock { Text = "🔒 PRIVAT", Foreground = brush(216, 180, 254), FontSize = 10, FontWeight = FontWeights.Bold }
                         });
                     }
-                    if (!it.RequirementsMet && it.MissingRequirements != null && it.MissingRequirements.Count > 0)
+                    if (!it.CompatibleWithStreamerBot)
+                    {
+                        badges.Children.Add(new Border
+                        {
+                            Background = brush(46, 22, 27),
+                            BorderBrush = brush(239, 68, 68),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(9),
+                            Padding = new Thickness(6, 1, 6, 1),
+                            Margin = new Thickness(0, 0, 5, 0),
+                            ToolTip = "Streamer.bot " + e.GetEffectiveStreamerBotRange() + " erforderlich (erkannt: v" + DetectStreamerBotVersion() + ")",
+                            Child = new TextBlock { Text = "⚠️ SB-VER", Foreground = brush(248, 113, 113), FontSize = 10, FontWeight = FontWeights.Bold }
+                        });
+                    }
+                    else if (!it.RequirementsMet && it.MissingRequirements != null && it.MissingRequirements.Count > 0)
                     {
                         badges.Children.Add(new Border
                         {
@@ -4490,6 +5465,21 @@ public class CPHInline
                         };
                         btnInst.Click += delegate { runPluginDownload(capturedItem.Entry, capturedItem.ActiveChannel, true, true); };
                         btnBar.Children.Add(btnInst);
+
+                        if (it.HasLocalImportCache)
+                        {
+                            var btnReinst = new Button
+                            {
+                                Content = "♻️ Reinstall",
+                                Style = (Style)win.FindResource("GreenButton"),
+                                Padding = new Thickness(8, 4, 8, 4),
+                                FontSize = 11.5,
+                                Margin = new Thickness(0, 0, 6, 4),
+                                ToolTip = "Lokal gespeicherte import.sb ohne Download kopieren"
+                            };
+                            btnReinst.Click += delegate { runLocalReinstall(capturedItem); };
+                            btnBar.Children.Add(btnReinst);
+                        }
                     }
                     else
                     {
@@ -4570,6 +5560,25 @@ public class CPHInline
                         selectMainTab(1);
                     };
                     btnBar.Children.Add(btnDetails);
+
+                    if (it.IsInstalled && !string.Equals(e.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var btnDel = new Button
+                        {
+                            Content = "🗑️",
+                            Style = (Style)win.FindResource("DangerButton"),
+                            Padding = new Thickness(7, 4, 7, 4),
+                            FontSize = 11.5,
+                            Margin = new Thickness(6, 0, 0, 4),
+                            ToolTip = "Plugin deinstallieren (Details & Modi)"
+                        };
+                        btnDel.Click += delegate
+                        {
+                            bindDetailPanel(capturedItem);
+                            selectMainTab(1);
+                        };
+                        btnBar.Children.Add(btnDel);
+                    }
 
                     root.Children.Add(btnBar);
                     card.Child = root;
@@ -4861,6 +5870,9 @@ public class CPHInline
                 if (selectedDetailItem != null && selectedDetailItem.Entry != null)
                     openUrlSafe("https://github.com/" + selectedDetailItem.Entry.GetEffectiveOwner() + "/" + selectedDetailItem.Entry.Repo);
             };
+            btnDetReinstallLocal.Click += delegate { if (selectedDetailItem != null) runLocalReinstall(selectedDetailItem); };
+            btnDetUninstallKeepDir.Click += delegate { if (selectedDetailItem != null) runPluginUninstall(selectedDetailItem, false); };
+            btnDetUninstallFull.Click += delegate { if (selectedDetailItem != null) runPluginUninstall(selectedDetailItem, true); };
             btnDetSavePluginToken.Click += delegate
             {
                 if (selectedDetailItem == null || selectedDetailItem.Entry == null) return;
@@ -5217,6 +6229,85 @@ public class CPHInline
             };
 
             // Tab 5: System & Status
+            Action refreshLegacyVarBanner = delegate
+            {
+                try
+                {
+                    List<LegacyVarMigrationItem> legacy = ScanLegacyGlobalVariables();
+                    if (legacy.Count > 0)
+                    {
+                        string sample = legacy[0].OldKey + " → " + legacy[0].NewKey;
+                        txtLegacyVarBannerMsg.Text = "⚠️ " + legacy.Count + " Legacy-Global-Variable(n) erkannt (z. B. " + sample + "). Einheitliche Migration auf sbot_<plugin>_* empfohlen!";
+                        bdLegacyVarBanner.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        bdLegacyVarBanner.Visibility = Visibility.Collapsed;
+                    }
+                }
+                catch { bdLegacyVarBanner.Visibility = Visibility.Collapsed; }
+            };
+
+            btnMigrateLegacyVars.Click += delegate
+            {
+                List<LegacyVarMigrationItem> legacy = ScanLegacyGlobalVariables();
+                if (legacy.Count == 0)
+                {
+                    bdLegacyVarBanner.Visibility = Visibility.Collapsed;
+                    MessageBox.Show(win, "Keine Legacy-Global-Variablen mehr vorhanden.", "Variablen-Migration", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                var sb = new StringBuilder();
+                sb.AppendLine("Es wurden " + legacy.Count + " Legacy-Global-Variablen gefunden (User-Points & Währungen bleiben unangetastet):");
+                sb.AppendLine();
+                for (int i = 0; i < Math.Min(12, legacy.Count); i++)
+                    sb.AppendLine("• " + legacy[i].OldKey + "  →  " + legacy[i].NewKey);
+                if (legacy.Count > 12) sb.AppendLine("… und " + (legacy.Count - 12) + " weitere.");
+                sb.AppendLine();
+                sb.Append("Vor der Migration wird automatisch ein JSON-Backup angelegt.\n\n• JA = Migrieren UND alte Legacy-Keys entfernen\n• NEIN = Migrieren, aber alte Legacy-Keys zur Sicherheit behalten\n• ABBRECHEN = Nichts ändern");
+
+                MessageBoxResult choice = MessageBox.Show(win, sb.ToString(), "Legacy-Global-Variablen migrieren", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Cancel) return;
+
+                bool removeOld = (choice == MessageBoxResult.Yes);
+                bool ok = MigrateLegacyGlobalVariables(removeOld, out _, out string migMsg);
+                refreshLegacyVarBanner();
+                txtStatus.Text = ok ? "🔄 Legacy-Global-Variablen migriert." : ("❌ " + migMsg);
+                MessageBox.Show(win, migMsg, "Variablen-Migration", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Error);
+            };
+
+            cmbUninstallMode.SelectionChanged += delegate
+            {
+                if (isBindingUi) return;
+                working.UninstallCleanupMode = idxToUninstallMode(cmbUninstallMode.SelectedIndex);
+            };
+            chkDeleteUserVars.Click += delegate
+            {
+                if (isBindingUi) return;
+                if (chkDeleteUserVars.IsChecked == true)
+                {
+                    MessageBoxResult warnRes = MessageBox.Show(win,
+                        "⚠️ GEFAHRENBEREICH — EXTRA-BESTÄTIGUNG\n\n"
+                        + "Wenn diese Option aktiv ist, kann beim Deinstallieren eines Plugins das Löschen technischer User-Variablen für ALLE Zuschauer angeboten werden.\n\n"
+                        + "User-Points & Währungen (points, rupees, coins, xp, rank, …) bleiben weiterhin strikt geschützt.\n\n"
+                        + "Option im Gefahrenbereich wirklich aktivieren?",
+                        "Gefahrenbereich aktivieren?", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                    if (warnRes != MessageBoxResult.Yes)
+                    {
+                        isBindingUi = true;
+                        chkDeleteUserVars.IsChecked = false;
+                        isBindingUi = false;
+                        working.DeleteUserVarsOnUninstall = false;
+                        return;
+                    }
+                    working.DeleteUserVarsOnUninstall = true;
+                }
+                else
+                {
+                    working.DeleteUserVarsOnUninstall = false;
+                }
+            };
+
             Action refreshLiveStatus = delegate
             {
                 int instCount = 0;
@@ -5351,9 +6442,12 @@ public class CPHInline
                     chkAutoUpd.IsChecked = s.CheckForUpdates;
                     chkNotifyChat.IsChecked = s.UpdateNotifyChat;
                     chkDebug.IsChecked = s.DebugMode;
+                    cmbUninstallMode.SelectedIndex = uninstallModeToIdx(s.UninstallCleanupMode);
+                    chkDeleteUserVars.IsChecked = s.DeleteUserVarsOnUninstall;
                     applyChanBadge(s.UpdateChannel);
                     refreshTokenStatus();
                     refreshVarsList();
+                    refreshLegacyVarBanner();
                     refreshLiveStatus();
                 }
                 finally { isBindingUi = false; }
@@ -5386,6 +6480,8 @@ public class CPHInline
                 working.CheckForUpdates = chkAutoUpd.IsChecked == true;
                 working.UpdateNotifyChat = chkNotifyChat.IsChecked == true;
                 working.DebugMode = chkDebug.IsChecked == true;
+                working.UninstallCleanupMode = idxToUninstallMode(cmbUninstallMode.SelectedIndex);
+                working.DeleteUserVarsOnUninstall = chkDeleteUserVars.IsChecked == true;
                 working.Normalize();
                 SaveSettingsWithBackup(working, createBackup: true);
                 lastKnownSettingsWriteUtc = File.Exists(GetSettingsFilePath()) ? File.GetLastWriteTimeUtc(GetSettingsFilePath()) : DateTime.MinValue;
