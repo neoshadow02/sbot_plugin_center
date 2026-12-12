@@ -26,12 +26,14 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.1.0-dev";
+    private const string ScriptVersion = "1.2.0-dev";
     private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_plugin_center";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
     private const string GitHubPublicReposUrl = "https://api.github.com/users/" + GitHubRepoOwner + "/repos?type=public&per_page=100";
+    private const string GitHubUserReposTemplate = "https://api.github.com/users/{0}/repos?type=all&per_page=100";
+    private const string GitHubAuthUserReposUrl = "https://api.github.com/user/repos?per_page=100";
     private const string GitHubCatalogRawTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/plugins.json";
     private const string GitHubRepoInfoTemplate = "https://api.github.com/repos/{0}/{1}";
     private const string GitHubLatestReleaseTemplate = "https://api.github.com/repos/{0}/{1}/releases/latest";
@@ -102,6 +104,7 @@ public class CPHInline
     private static readonly Regex StrictRepoNameRegex = new Regex(@"^[A-Za-z0-9._-]{2,80}$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictBranchRegex = new Regex(@"^[A-Za-z0-9._/-]{1,80}$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictGitHubUrlRegex = new Regex(@"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{2,80})(?:\.git)?/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+    private static readonly Regex StrictGitHubOwnerUrlRegex = new Regex(@"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
     private static readonly Regex StrictTagNameRegex = new Regex(@"^[vV]?\d+\.\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictCleanVersionRegex = new Regex(@"^\d+\.\d+(?:\.\d+){0,2}$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictShaRegex = new Regex(@"^[0-9a-fA-F]{7,64}$", RegexOptions.Compiled, RegexTimeout);
@@ -310,11 +313,19 @@ public class CPHInline
 
     private class CustomSourceEntry
     {
+        public string SourceType { get; set; } = "repo"; // "repo" | "owner"
         public string Owner { get; set; } = GitHubRepoOwner;
         public string Repo { get; set; } = "";
         public string Visibility { get; set; } = "public";
         public string AddedUtc { get; set; } = "";
         public PluginCatalogEntry CachedManifest { get; set; } = null;
+        public List<PluginCatalogEntry> DiscoveredRepos { get; set; } = new List<PluginCatalogEntry>();
+
+        public bool IsOwnerSource()
+        {
+            return string.Equals((SourceType ?? "").Trim(), "owner", StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrWhiteSpace(Repo);
+        }
     }
 
     private class CustomSourcesFile
@@ -725,11 +736,28 @@ public class CPHInline
             for (int i = 0; i < parsed.Sources.Count; i++)
             {
                 CustomSourceEntry cs = parsed.Sources[i];
-                if (cs == null || string.IsNullOrWhiteSpace(cs.Owner) || string.IsNullOrWhiteSpace(cs.Repo)) continue;
-                if (!StrictOwnerRegex.IsMatch(cs.Owner.Trim()) || !StrictRepoNameRegex.IsMatch(cs.Repo.Trim())) continue;
+                if (cs == null || string.IsNullOrWhiteSpace(cs.Owner)) continue;
                 cs.Owner = cs.Owner.Trim();
-                cs.Repo = cs.Repo.Trim();
-                if (cs.CachedManifest != null) cs.CachedManifest.Normalize(cs.Owner);
+                cs.Repo = (cs.Repo ?? "").Trim();
+                if (!StrictOwnerRegex.IsMatch(cs.Owner)) continue;
+
+                bool isOwner = cs.IsOwnerSource();
+                if (isOwner)
+                {
+                    cs.SourceType = "owner";
+                    cs.Repo = "";
+                    if (cs.DiscoveredRepos == null) cs.DiscoveredRepos = new List<PluginCatalogEntry>();
+                    for (int di = 0; di < cs.DiscoveredRepos.Count; di++)
+                    {
+                        if (cs.DiscoveredRepos[di] != null) cs.DiscoveredRepos[di].Normalize(cs.Owner);
+                    }
+                }
+                else
+                {
+                    if (!StrictRepoNameRegex.IsMatch(cs.Repo)) continue;
+                    cs.SourceType = "repo";
+                    if (cs.CachedManifest != null) cs.CachedManifest.Normalize(cs.Owner);
+                }
                 valid.Add(cs);
             }
             return valid;
@@ -747,40 +775,218 @@ public class CPHInline
         AtomicWriteUtf8(GetCustomSourcesFilePath(), JsonConvert.SerializeObject(file, Formatting.Indented));
     }
 
-    private static bool TryParseGitHubRepoUrl(string rawInput, out string owner, out string repo, out string error)
+    private static string GetOwnerTokenFilePath(string owner)
+    {
+        string cleanOwner = (owner ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(cleanOwner) || !StrictOwnerRegex.IsMatch(cleanOwner)) return "";
+        return Path.Combine(GetPluginDataDir(GitHubRepoName), "owner_token_" + cleanOwner + ".txt");
+    }
+
+    private static bool TryParseGitHubSourceUrl(string rawInput, out string owner, out string repo, out bool isOwnerOnly, out string error)
     {
         owner = "";
         repo = "";
+        isOwnerOnly = false;
         error = "";
         string trimmed = (rawInput ?? "").Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
-            error = "Bitte einen GitHub-Repository-Link eingeben (z. B. https://github.com/owner/sbot_plugin).";
+            error = "Bitte einen GitHub-Link (Repo oder Owner) eingeben, z. B. https://github.com/owner/sbot_plugin oder https://github.com/owner";
             return false;
         }
 
-        // Also allow shorthand "owner/repo"
+        // Allow shorthand "owner/repo" or "owner"
         if (!trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-            !trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
-            trimmed.Contains("/"))
+            !trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            trimmed = "https://github.com/" + trimmed.TrimStart('/');
+            string cleanShort = trimmed.Trim('/');
+            if (cleanShort.Contains("/"))
+                trimmed = "https://github.com/" + cleanShort;
+            else if (StrictOwnerRegex.IsMatch(cleanShort))
+                trimmed = "https://github.com/" + cleanShort;
         }
 
-        Match m = StrictGitHubUrlRegex.Match(trimmed);
-        if (!m.Success)
+        Match repoMatch = StrictGitHubUrlRegex.Match(trimmed);
+        if (repoMatch.Success)
         {
-            error = "Ungültiger GitHub-Link. Erwartet wird: https://github.com/<owner>/<repo>";
+            owner = repoMatch.Groups[1].Value.Trim();
+            repo = repoMatch.Groups[2].Value.Trim();
+            if (!StrictOwnerRegex.IsMatch(owner) || !StrictRepoNameRegex.IsMatch(repo))
+            {
+                error = "Ungültiger Owner- oder Repository-Name.";
+                return false;
+            }
+            isOwnerOnly = false;
+            return true;
+        }
+
+        Match ownerMatch = StrictGitHubOwnerUrlRegex.Match(trimmed);
+        if (ownerMatch.Success)
+        {
+            owner = ownerMatch.Groups[1].Value.Trim();
+            if (!StrictOwnerRegex.IsMatch(owner))
+            {
+                error = "Ungültiger GitHub-Owner-Name.";
+                return false;
+            }
+            repo = "";
+            isOwnerOnly = true;
+            return true;
+        }
+
+        error = "Ungültiger GitHub-Link. Erwartet wird: https://github.com/<owner>/<repo> oder https://github.com/<owner>";
+        return false;
+    }
+
+    private static bool TryParseGitHubRepoUrl(string rawInput, out string owner, out string repo, out string error)
+    {
+        return TryParseGitHubSourceUrl(rawInput, out owner, out repo, out bool isOwnerOnly, out error) && !isOwnerOnly;
+    }
+
+    private bool ScanOwnerSbotRepos(string owner, string token, string defaultChannel, out List<PluginCatalogEntry> found, out bool hasPrivate, out string error)
+    {
+        found = new List<PluginCatalogEntry>();
+        hasPrivate = false;
+        error = "";
+        if (string.IsNullOrWhiteSpace(owner) || !StrictOwnerRegex.IsMatch(owner.Trim()))
+        {
+            error = "Ungültiger Owner-Name.";
+            return false;
+        }
+        string cleanOwner = owner.Trim();
+        var seenByRepo = new Dictionary<string, JToken>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            // 1. Public (and token-visible) repos via /users/{owner}/repos
+            string userUrl = string.Format(CultureInfo.InvariantCulture, GitHubUserReposTemplate, cleanOwner);
+            string body = HttpGetStringStrict(userUrl, MaxCatalogJsonBytes * 2, HttpTimeoutMs, token);
+            JArray arr = JArray.Parse(body);
+            foreach (JToken tok in arr)
+            {
+                string rName = tok["name"] != null ? (tok["name"].Value<string>() ?? "").Trim() : "";
+                if (rName.StartsWith("sbot_", StringComparison.OrdinalIgnoreCase) && StrictRepoNameRegex.IsMatch(rName))
+                    seenByRepo[rName] = tok;
+            }
+        }
+        catch (Exception ex)
+        {
+            error = SanitizeLogText(ex.Message);
+        }
+
+        // 2. If token is present, also query /user/repos to discover private sbot_* repos of that owner
+        if (!string.IsNullOrEmpty(token))
+        {
+            try
+            {
+                string authBody = HttpGetStringStrict(GitHubAuthUserReposUrl, MaxCatalogJsonBytes * 2, HttpTimeoutMs, token);
+                JArray authArr = JArray.Parse(authBody);
+                foreach (JToken tok in authArr)
+                {
+                    string rOwner = tok["owner"] != null && tok["owner"]["login"] != null ? (tok["owner"]["login"].Value<string>() ?? "").Trim() : "";
+                    if (!string.Equals(rOwner, cleanOwner, StringComparison.OrdinalIgnoreCase)) continue;
+                    string rName = tok["name"] != null ? (tok["name"].Value<string>() ?? "").Trim() : "";
+                    if (rName.StartsWith("sbot_", StringComparison.OrdinalIgnoreCase) && StrictRepoNameRegex.IsMatch(rName))
+                        seenByRepo[rName] = tok;
+                }
+                error = "";
+            }
+            catch { }
+        }
+
+        if (seenByRepo.Count == 0 && !string.IsNullOrEmpty(error))
+            return false;
+
+        foreach (var kv in seenByRepo)
+        {
+            string rName = kv.Key;
+            JToken tok = kv.Value;
+            bool isPriv = tok["private"] != null && tok["private"].Value<bool>();
+            if (isPriv) hasPrivate = true;
+            string rDesc = tok["description"] != null ? (tok["description"].Value<string>() ?? "") : "";
+
+            string repoToken = ResolveTokenForRepo(rName, out _, cleanOwner);
+            if (string.IsNullOrEmpty(repoToken)) repoToken = token;
+
+            PluginCatalogEntry entry;
+            bool hasMf = TryLoadPluginManifest(cleanOwner, rName, defaultChannel, repoToken, allowRemote: true, forceRemote: true, out entry);
+            if (!hasMf || entry == null)
+            {
+                entry = new PluginCatalogEntry
+                {
+                    Owner = cleanOwner,
+                    Repo = rName,
+                    Name = rName,
+                    Icon = isPriv ? "🔒" : "📦",
+                    Category = "Community / Custom",
+                    Description = string.IsNullOrWhiteSpace(rDesc) ? ("Gefunden unter " + cleanOwner + "/" + rName + ".") : rDesc,
+                    Visibility = isPriv ? "private" : "public",
+                    LanguageVar = ResolveKnownLanguageVar(rName, "")
+                };
+            }
+            entry.Owner = cleanOwner;
+            entry.Repo = rName;
+            entry.Visibility = isPriv ? "private" : "public";
+            entry.Normalize(cleanOwner);
+            found.Add(entry);
+        }
+
+        found.Sort(delegate(PluginCatalogEntry a, PluginCatalogEntry b)
+        {
+            return string.Compare(a.Name ?? a.Repo, b.Name ?? b.Repo, StringComparison.OrdinalIgnoreCase);
+        });
+        return true;
+    }
+
+    private bool RemoveCustomSource(CustomSourceEntry target, bool deleteToken, out string statusMessage)
+    {
+        statusMessage = "";
+        if (target == null || string.IsNullOrWhiteSpace(target.Owner))
+        {
+            statusMessage = "Ungültige Quelle.";
             return false;
         }
 
-        owner = m.Groups[1].Value.Trim();
-        repo = m.Groups[2].Value.Trim();
-        if (!StrictOwnerRegex.IsMatch(owner) || !StrictRepoNameRegex.IsMatch(repo))
+        List<CustomSourceEntry> sources = LoadCustomSources();
+        bool isOwner = target.IsOwnerSource();
+        int removed = sources.RemoveAll(delegate(CustomSourceEntry x)
         {
-            error = "Ungültiger Owner- oder Repository-Name.";
+            if (isOwner)
+                return x.IsOwnerSource() && string.Equals(x.Owner, target.Owner, StringComparison.OrdinalIgnoreCase);
+            return !x.IsOwnerSource()
+                && string.Equals(x.Owner, target.Owner, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(x.Repo, target.Repo, StringComparison.OrdinalIgnoreCase);
+        });
+
+        if (removed == 0)
+        {
+            statusMessage = "Quelle wurde nicht gefunden.";
             return false;
         }
+
+        SaveCustomSources(sources);
+
+        if (deleteToken)
+        {
+            try
+            {
+                if (isOwner)
+                {
+                    string otp = GetOwnerTokenFilePath(target.Owner);
+                    if (!string.IsNullOrEmpty(otp) && File.Exists(otp)) File.Delete(otp);
+                }
+                else if (!string.IsNullOrWhiteSpace(target.Repo))
+                {
+                    string ptp = Path.Combine(GetPluginDataDir(target.Repo), GitHubTokenFileName);
+                    if (File.Exists(ptp)) File.Delete(ptp);
+                }
+            }
+            catch { }
+        }
+
+        lock (CacheLock) { RemoteStatusCache.Clear(); }
+        string label = isOwner ? ("Owner-Quelle '" + target.Owner + "'") : (target.Owner + "/" + target.Repo);
+        statusMessage = "🗑️ " + label + " wurde entfernt" + (deleteToken ? " (inkl. Token)." : ".");
         return true;
     }
 
@@ -960,14 +1166,66 @@ public class CPHInline
     {
         addedItem = null;
         statusMessage = "";
-        if (!TryParseGitHubRepoUrl(rawUrl, out string owner, out string repo, out string parseErr))
+        if (!TryParseGitHubSourceUrl(rawUrl, out string owner, out string repo, out bool isOwnerOnly, out string parseErr))
         {
             statusMessage = parseErr;
             return false;
         }
 
-        // Save optional per-plugin token encrypted via DPAPI (fail-closed)
         string cleanOptToken = (optionalToken ?? "").Trim();
+
+        // CASE A: Owner-only URL -> scan all sbot_* repos of this GitHub user/org
+        if (isOwnerOnly)
+        {
+            if (!string.IsNullOrEmpty(cleanOptToken))
+            {
+                try
+                {
+                    string ownerTokPath = GetOwnerTokenFilePath(owner);
+                    if (!string.IsNullOrEmpty(ownerTokPath))
+                        SaveSecretFile(ownerTokPath, cleanOptToken);
+                }
+                catch (Exception ex)
+                {
+                    statusMessage = "Owner-Token konnte nicht DPAPI-verschlüsselt gespeichert werden: " + SanitizeLogText(ex.Message);
+                    return false;
+                }
+            }
+
+            string ownerToken = ResolveTokenForRepo("", out _, owner);
+            if (!ScanOwnerSbotRepos(owner, ownerToken, defaultChannel, out List<PluginCatalogEntry> found, out bool hasPrivate, out string scanErr))
+            {
+                statusMessage = "Owner-Scan für '" + owner + "' fehlgeschlagen: " + scanErr;
+                return false;
+            }
+
+            List<CustomSourceEntry> ownerSources = LoadCustomSources();
+            ownerSources.RemoveAll(delegate(CustomSourceEntry x)
+            {
+                return x.IsOwnerSource() && string.Equals(x.Owner, owner, StringComparison.OrdinalIgnoreCase);
+            });
+            ownerSources.Add(new CustomSourceEntry
+            {
+                SourceType = "owner",
+                Owner = owner,
+                Repo = "",
+                Visibility = hasPrivate ? "private" : "public",
+                AddedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                DiscoveredRepos = found
+            });
+            SaveCustomSources(ownerSources);
+
+            if (found.Count > 0)
+            {
+                addedItem = InspectLocalPluginState(found[0], defaultChannel);
+                addedItem.IsCustomSource = true;
+            }
+
+            statusMessage = "✅ Owner-Quelle '" + owner + "' hinzugefügt • " + found.Count + " sbot_*-Plugin(s) gefunden" + (hasPrivate ? " (inkl. privat 🔒)" : "") + ".";
+            return true;
+        }
+
+        // CASE B: Specific owner/repo URL
         if (!string.IsNullOrEmpty(cleanOptToken))
         {
             try
@@ -982,7 +1240,7 @@ public class CPHInline
             }
         }
 
-        string token = ResolveTokenForRepo(repo, out string tokenSource);
+        string token = ResolveTokenForRepo(repo, out string tokenSource, owner);
         bool isPrivateRepo = false;
         string repoDescription = "";
         bool repoVerified = false;
@@ -1177,28 +1435,67 @@ public class CPHInline
             localPrivateCount++;
         }
 
-        // 3. Merge custom GitHub-link sources (custom_sources.json)
+        // 3. Merge custom GitHub-link sources (custom_sources.json — both single repos and owner scans)
         List<CustomSourceEntry> customSources = LoadCustomSources();
+        bool customSourcesDirty = false;
         for (int i = 0; i < customSources.Count; i++)
         {
             CustomSourceEntry cs = customSources[i];
-            if (itemsByRepo.TryGetValue(cs.Repo, out PluginRuntimeItem existing))
+            if (cs.IsOwnerSource())
             {
-                existing.IsCustomSource = true;
+                string ownerToken = ResolveTokenForRepo("", out _, cs.Owner);
+                List<PluginCatalogEntry> entries = cs.DiscoveredRepos ?? new List<PluginCatalogEntry>();
+                if (forceRefresh || entries.Count == 0)
+                {
+                    if (ScanOwnerSbotRepos(cs.Owner, ownerToken, defInstallChan, out List<PluginCatalogEntry> rescanned, out bool hasPriv, out _))
+                    {
+                        entries = rescanned;
+                        cs.DiscoveredRepos = rescanned;
+                        cs.Visibility = hasPriv ? "private" : "public";
+                        customSourcesDirty = true;
+                    }
+                }
+                for (int ei = 0; ei < entries.Count; ei++)
+                {
+                    PluginCatalogEntry entry = entries[ei];
+                    if (entry == null || string.IsNullOrWhiteSpace(entry.Repo)) continue;
+                    entry.Normalize(cs.Owner);
+                    string rKey = entry.Repo.Trim();
+                    if (itemsByRepo.TryGetValue(rKey, out PluginRuntimeItem existing))
+                    {
+                        existing.IsCustomSource = true;
+                        continue;
+                    }
+                    ResolveTokenForRepo(rKey, out string tokSrc, cs.Owner);
+                    PluginRuntimeItem item = InspectLocalPluginState(entry, defInstallChan);
+                    item.IsCustomSource = true;
+                    item.IsPrivate = string.Equals(entry.Visibility, "private", StringComparison.OrdinalIgnoreCase);
+                    item.ManifestLoaded = true;
+                    item.TokenSource = tokSrc;
+                    itemsByRepo[rKey] = item;
+                    customCount++;
+                }
                 continue;
             }
 
-            string token = ResolveTokenForRepo(cs.Repo, out string tokSrc);
-            PluginCatalogEntry entry = cs.CachedManifest;
-            bool loadedManifest = TryLoadPluginManifest(cs.Owner, cs.Repo, defInstallChan, token, allowRemote: forceRefresh || entry == null, forceRemote: forceRefresh, out PluginCatalogEntry freshManifest);
+            if (itemsByRepo.TryGetValue(cs.Repo, out PluginRuntimeItem existingRepo))
+            {
+                existingRepo.IsCustomSource = true;
+                continue;
+            }
+
+            string token = ResolveTokenForRepo(cs.Repo, out string repoTokSrc, cs.Owner);
+            PluginCatalogEntry singleEntry = cs.CachedManifest;
+            bool loadedManifest = TryLoadPluginManifest(cs.Owner, cs.Repo, defInstallChan, token, allowRemote: forceRefresh || singleEntry == null, forceRemote: forceRefresh, out PluginCatalogEntry freshManifest);
             if (loadedManifest && freshManifest != null)
             {
-                entry = freshManifest;
+                singleEntry = freshManifest;
                 cs.CachedManifest = freshManifest;
+                customSourcesDirty = true;
             }
-            if (entry == null)
+            if (singleEntry == null)
             {
-                entry = new PluginCatalogEntry
+                singleEntry = new PluginCatalogEntry
                 {
                     Owner = cs.Owner,
                     Repo = cs.Repo,
@@ -1209,17 +1506,21 @@ public class CPHInline
                     Visibility = cs.Visibility ?? "public"
                 };
             }
-            entry.Normalize(cs.Owner);
+            singleEntry.Normalize(cs.Owner);
 
-            PluginRuntimeItem item = InspectLocalPluginState(entry, defInstallChan);
-            item.IsCustomSource = true;
-            item.IsPrivate = string.Equals(entry.Visibility, "private", StringComparison.OrdinalIgnoreCase)
+            PluginRuntimeItem singleItem = InspectLocalPluginState(singleEntry, defInstallChan);
+            singleItem.IsCustomSource = true;
+            singleItem.IsPrivate = string.Equals(singleEntry.Visibility, "private", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(cs.Visibility, "private", StringComparison.OrdinalIgnoreCase);
-            item.ManifestLoaded = loadedManifest || cs.CachedManifest != null;
-            item.TokenSource = tokSrc;
+            singleItem.ManifestLoaded = loadedManifest || cs.CachedManifest != null;
+            singleItem.TokenSource = repoTokSrc;
 
-            itemsByRepo[cs.Repo] = item;
+            itemsByRepo[cs.Repo] = singleItem;
             customCount++;
+        }
+        if (customSourcesDirty)
+        {
+            try { SaveCustomSources(customSources); } catch { }
         }
 
         var items = new List<PluginRuntimeItem>(itemsByRepo.Values);
@@ -1378,7 +1679,7 @@ public class CPHInline
             return;
         }
 
-        string authToken = ResolveTokenForRepo(repo, out string tokenSource);
+        string authToken = ResolveTokenForRepo(repo, out string tokenSource, owner);
         item.TokenSource = tokenSource;
 
         var fresh = new RemoteCheckCacheEntry
@@ -1784,7 +2085,7 @@ public class CPHInline
 
         try
         {
-            string authToken = ResolveTokenForRepo(repo, out _);
+            string authToken = ResolveTokenForRepo(repo, out _, owner);
             PluginRuntimeItem checkItem = state ?? InspectLocalPluginState(entry, normChan);
             CheckPluginRemoteStatus(checkItem, normChan, forceRefresh: true, cacheMinutes: 1);
             if (!string.IsNullOrEmpty(checkItem.RemoteError))
@@ -2060,8 +2361,8 @@ public class CPHInline
         throw new Exception("Zu viele HTTP-Redirects.");
     }
 
-    // Priority: 1) Plugin's own data\github_token.txt -> 2) Plugin Center data\github_token.txt -> 3) Env var
-    private string ResolveTokenForRepo(string repoName, out string sourceLabel)
+    // Priority: 1) Plugin's own data\github_token.txt -> 2) Owner token -> 3) Plugin Center data\github_token.txt -> 4) Env var
+    private string ResolveTokenForRepo(string repoName, out string sourceLabel, string ownerHint = "")
     {
         sourceLabel = "Kein Token";
         string cleanRepo = (repoName ?? "").Trim();
@@ -2074,6 +2375,18 @@ public class CPHInline
             {
                 sourceLabel = "Plugin-Token";
                 return pluginTok;
+            }
+        }
+
+        string cleanOwner = (ownerHint ?? "").Trim();
+        if (!string.IsNullOrEmpty(cleanOwner) && StrictOwnerRegex.IsMatch(cleanOwner))
+        {
+            string ownerTokPath = GetOwnerTokenFilePath(cleanOwner);
+            string ownerTok = ReadSecretFile(ownerTokPath);
+            if (!string.IsNullOrEmpty(ownerTok))
+            {
+                sourceLabel = "Owner-Token (" + cleanOwner + ")";
+                return ownerTok;
             }
         }
 
@@ -3107,7 +3420,8 @@ public class CPHInline
         </Grid.RowDefinitions>
         <WrapPanel Grid.Row=""0"" Orientation=""Horizontal"">
           <Button x:Name=""Tab1SubBtn0"" Content=""📦 Plugin-Katalog &amp; Lokal"" Style=""{StaticResource PrimaryButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
-          <Button x:Name=""Tab1SubBtn1"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""12,5""/>
+          <Button x:Name=""Tab1SubBtn1"" Content=""🌐 Sources / Katalog"" Style=""{StaticResource DarkButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
+          <Button x:Name=""Tab1SubBtn2"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""12,5""/>
         </WrapPanel>
 
         <!-- SUB-TAB 1.0: PLUGIN CATALOG & MANAGER -->
@@ -3122,33 +3436,43 @@ public class CPHInline
             <StackPanel>
               <DockPanel Margin=""0,0,0,8"">
                 <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
-                  <TextBlock Text=""Standard-Kanal:"" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" Margin=""0,0,6,0""/>
-                  <ComboBox x:Name=""CmbDefaultInstallChan"" Width=""96"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,10,0""/>
-                  <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Nach Kopieren schließen"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
-                  <Button x:Name=""BtnRefreshCatalog"" Content=""🔄 Katalog &amp; Updates prüfen"" Style=""{StaticResource PrimaryButton}"" Padding=""11,6""/>
+                  <TextBlock Text=""Kanal:"" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" Margin=""0,0,5,0""/>
+                  <ComboBox x:Name=""CmbDefaultInstallChan"" Width=""86"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,8,0""/>
+                  <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Auto-Close"" ToolTip=""Fenster nach Kopieren des .sb-Pakets schließen"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
+                  <Button x:Name=""BtnRefreshCatalog"" Content=""🔄 Prüfen"" ToolTip=""Katalog &amp; Updates prüfen"" Style=""{StaticResource PrimaryButton}"" Padding=""10,6""/>
                 </StackPanel>
-                <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
-                  <TextBox x:Name=""TxtPluginSearch"" Width=""175"" Style=""{StaticResource DarkTextBox}"" Margin=""0,0,6,0"" ToolTip=""Nach Name, Repo, Owner, Autor oder Tag filtern""/>
-                  <ComboBox x:Name=""CmbPluginFilter"" Width=""165"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,6,0""/>
-                  <ComboBox x:Name=""CmbCategoryFilter"" Width=""150"" Style=""{StaticResource DarkComboBox}""/>
-                </StackPanel>
+                <WrapPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+                  <Grid Width=""175"" Margin=""0,0,6,0"">
+                    <TextBox x:Name=""TxtPluginSearch"" Style=""{StaticResource DarkTextBox}"" ToolTip=""Nach Name, Repo, Owner, Autor oder Tag filtern""/>
+                    <TextBlock x:Name=""PhPluginSearch"" Text=""🔍 Suchen..."" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                  </Grid>
+                  <ComboBox x:Name=""CmbPluginFilter"" Width=""150"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,6,0""/>
+                  <ComboBox x:Name=""CmbCategoryFilter"" Width=""135"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,6,0""/>
+                  <ComboBox x:Name=""CmbOwnerFilter"" Width=""135"" Style=""{StaticResource DarkComboBox}"" ToolTip=""Nach GitHub-Owner / Katalog-User filtern""/>
+                </WrapPanel>
               </DockPanel>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,8""/>
               <DockPanel>
                 <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
-                  <Button x:Name=""BtnAddRepo"" Content=""➕ Link hinzufügen"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
-                  <Button x:Name=""BtnAddAndInstallRepo"" Content=""⬇️ Link laden &amp; installieren"" Style=""{StaticResource GreenButton}"" Padding=""10,5""/>
+                  <Button x:Name=""BtnAddRepo"" Content=""➕ Quelle hinzufügen"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+                  <Button x:Name=""BtnAddAndInstallRepo"" Content=""⬇️ Laden &amp; installieren"" Style=""{StaticResource GreenButton}"" Padding=""10,5""/>
                 </StackPanel>
                 <Grid Margin=""0,0,8,0"">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width=""Auto""/>
                     <ColumnDefinition Width=""*""/>
                     <ColumnDefinition Width=""8""/>
-                    <ColumnDefinition Width=""180""/>
+                    <ColumnDefinition Width=""215""/>
                   </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column=""0"" Text=""🔗 GitHub-Repo:"" Foreground=""#C49BFF"" FontWeight=""SemiBold"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
-                  <TextBox x:Name=""TxtAddRepoUrl"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" ToolTip=""z. B. https://github.com/owner/sbot_meinplugin oder owner/sbot_meinplugin""/>
-                  <PasswordBox x:Name=""PwdAddRepoToken"" Grid.Column=""3"" Style=""{StaticResource DarkPasswordBox}"" ToolTip=""Optionales GitHub-Token für privates Repo (wird DPAPI-verschlüsselt für dieses Plugin gespeichert)""/>
+                  <TextBlock Grid.Column=""0"" Text=""🔗 GitHub:"" Foreground=""#C49BFF"" FontWeight=""SemiBold"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
+                  <Grid Grid.Column=""1"">
+                    <TextBox x:Name=""TxtAddRepoUrl"" Style=""{StaticResource DarkTextBox}"" ToolTip=""Repo-Link (https://github.com/owner/sbot_plugin) oder Owner-Link (https://github.com/owner) zum Scannen aller sbot_*-Repos""/>
+                    <TextBlock x:Name=""PhAddRepoUrl"" Text=""https://github.com/owner/repo oder https://github.com/owner"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                  </Grid>
+                  <Grid Grid.Column=""3"">
+                    <PasswordBox x:Name=""PwdAddRepoToken"" Style=""{StaticResource DarkPasswordBox}"" ToolTip=""Optionales GitHub-Token für private Repos (wird DPAPI-verschlüsselt gespeichert)""/>
+                    <TextBlock x:Name=""PhAddRepoToken"" Text=""🔑 GitHub-Token (optional)"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                  </Grid>
                 </Grid>
               </DockPanel>
             </StackPanel>
@@ -3159,8 +3483,53 @@ public class CPHInline
           </ScrollViewer>
         </Grid>
 
-        <!-- SUB-TAB 1.1: ERWEITERT (VARIABLEN) -->
+        <!-- SUB-TAB 1.1: SOURCES / KATALOG VERWALTUNG -->
         <Grid x:Name=""Tab1SubPanel1"" Grid.Row=""2"" Visibility=""Collapsed"">
+          <Grid.RowDefinitions>
+            <RowDefinition Height=""Auto""/>
+            <RowDefinition Height=""12""/>
+            <RowDefinition Height=""*""/>
+          </Grid.RowDefinitions>
+          <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
+            <DockPanel>
+              <Button x:Name=""BtnRescanAllSources"" DockPanel.Dock=""Right"" Content=""🔄 Alle Quellen neu scannen"" Style=""{StaticResource PrimaryButton}"" Padding=""11,6""/>
+              <StackPanel VerticalAlignment=""Center"">
+                <TextBlock Text=""🌐 BENUTZERDEFINIERTE QUELLEN &amp; OWNER-KATALOGE"" Style=""{StaticResource CardTitleStyle}"" Margin=""0,0,0,3""/>
+                <TextBlock x:Name=""TxtSourcesSummary"" Text=""Standard-Katalog: neoshadow02/sbot_plugin_center • 0 benutzerdefinierte Quellen"" Style=""{StaticResource HintStyle}""/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Grid Grid.Row=""2"">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width=""340""/>
+              <ColumnDefinition Width=""14""/>
+              <ColumnDefinition Width=""*""/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"" Padding=""10"">
+              <DockPanel>
+                <TextBlock DockPanel.Dock=""Top"" Text=""📋 GESPEICHERTE CUSTOM SOURCES"" Style=""{StaticResource CardTitleStyle}""/>
+                <ListBox x:Name=""ListCustomSources"" Background=""Transparent"" BorderThickness=""0""/>
+              </DockPanel>
+            </Border>
+            <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
+              <StackPanel>
+                <TextBlock x:Name=""TxtSourceSelTitle"" Text=""Quelle auswählen..."" FontSize=""16"" FontWeight=""Bold"" Foreground=""#F5F5FF"" Margin=""0,0,0,8""/>
+                <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
+                  <TextBlock x:Name=""TxtSourceSelInfo"" Text=""Wähle links eine hinzugefügte Quelle (Einzel-Repo oder Owner-Scan) aus, um sie neu zu scannen oder zu entfernen."" FontFamily=""Consolas"" FontSize=""12"" Foreground=""#DCDCEB"" TextWrapping=""Wrap""/>
+                </Border>
+                <CheckBox x:Name=""ChkRemoveSourceToken"" Content=""Beim Entfernen auch das zugehörige GitHub-Token (DPAPI) löschen"" Margin=""0,0,0,12""/>
+                <WrapPanel>
+                  <Button x:Name=""BtnRescanSource"" Content=""🔄 Quelle neu scannen"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,8""/>
+                  <Button x:Name=""BtnOpenSourceGitHub"" Content=""🌐 Auf GitHub öffnen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
+                  <Button x:Name=""BtnRemoveSource"" Content=""🗑️ Quelle entfernen"" Style=""{StaticResource DangerButton}"" Margin=""0,0,8,8""/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </Grid>
+
+        <!-- SUB-TAB 1.2: ERWEITERT (VARIABLEN) -->
+        <Grid x:Name=""Tab1SubPanel2"" Grid.Row=""2"" Visibility=""Collapsed"">
           <Grid.RowDefinitions>
             <RowDefinition Height=""Auto""/>
             <RowDefinition Height=""12""/>
@@ -3244,7 +3613,10 @@ public class CPHInline
               <TextBlock Text=""Speichert ein eigenes Fine-Grained Token (DPAPI-verschlüsselt) direkt in plugins\&lt;repo&gt;\data\github_token.txt."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
-                <PasswordBox x:Name=""PwdDetPluginToken"" Grid.Column=""0"" Style=""{StaticResource DarkPasswordBox}""/>
+                <Grid Grid.Column=""0"">
+                  <PasswordBox x:Name=""PwdDetPluginToken"" Style=""{StaticResource DarkPasswordBox}""/>
+                  <TextBlock x:Name=""PhDetPluginToken"" Text=""🔑 GitHub-Token für dieses Plugin"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                </Grid>
                 <Button x:Name=""BtnDetSavePluginToken"" Grid.Column=""2"" Content=""🔒 Für Plugin speichern"" Style=""{StaticResource DarkButton}""/>
               </Grid>
             </StackPanel>
@@ -3486,13 +3858,19 @@ public class CPHInline
             // Tab 1 controls
             var tab1SubBtn0 = (Button)win.FindName("Tab1SubBtn0");
             var tab1SubBtn1 = (Button)win.FindName("Tab1SubBtn1");
+            var tab1SubBtn2 = (Button)win.FindName("Tab1SubBtn2");
             var tab1SubPanel0 = (Grid)win.FindName("Tab1SubPanel0");
             var tab1SubPanel1 = (Grid)win.FindName("Tab1SubPanel1");
+            var tab1SubPanel2 = (Grid)win.FindName("Tab1SubPanel2");
             var txtPluginSearch = (TextBox)win.FindName("TxtPluginSearch");
+            var phPluginSearch = (TextBlock)win.FindName("PhPluginSearch");
             var cmbPluginFilter = (ComboBox)win.FindName("CmbPluginFilter");
             var cmbCategoryFilter = (ComboBox)win.FindName("CmbCategoryFilter");
+            var cmbOwnerFilter = (ComboBox)win.FindName("CmbOwnerFilter");
             var txtAddRepoUrl = (TextBox)win.FindName("TxtAddRepoUrl");
+            var phAddRepoUrl = (TextBlock)win.FindName("PhAddRepoUrl");
             var pwdAddRepoToken = (PasswordBox)win.FindName("PwdAddRepoToken");
+            var phAddRepoToken = (TextBlock)win.FindName("PhAddRepoToken");
             var btnAddRepo = (Button)win.FindName("BtnAddRepo");
             var btnAddAndInstallRepo = (Button)win.FindName("BtnAddAndInstallRepo");
             var cmbDefaultInstallChan = (ComboBox)win.FindName("CmbDefaultInstallChan");
@@ -3500,6 +3878,17 @@ public class CPHInline
             var btnRefreshCatalog = (Button)win.FindName("BtnRefreshCatalog");
             var svPlugins = (ScrollViewer)win.FindName("SvPlugins");
             var wpPlugins = (WrapPanel)win.FindName("WpPlugins");
+
+            // Tab 1.1 Sources / Katalog controls
+            var txtSourcesSummary = (TextBlock)win.FindName("TxtSourcesSummary");
+            var btnRescanAllSources = (Button)win.FindName("BtnRescanAllSources");
+            var listCustomSources = (ListBox)win.FindName("ListCustomSources");
+            var txtSourceSelTitle = (TextBlock)win.FindName("TxtSourceSelTitle");
+            var txtSourceSelInfo = (TextBlock)win.FindName("TxtSourceSelInfo");
+            var chkRemoveSourceToken = (CheckBox)win.FindName("ChkRemoveSourceToken");
+            var btnRescanSource = (Button)win.FindName("BtnRescanSource");
+            var btnOpenSourceGitHub = (Button)win.FindName("BtnOpenSourceGitHub");
+            var btnRemoveSource = (Button)win.FindName("BtnRemoveSource");
 
             // Tab 1.1 Variables controls
             var cmbVarCat = (ComboBox)win.FindName("CmbVarCat");
@@ -3531,6 +3920,7 @@ public class CPHInline
             var btnDetOpenFolder = (Button)win.FindName("BtnDetOpenFolder");
             var btnDetOpenGitHub = (Button)win.FindName("BtnDetOpenGitHub");
             var pwdDetPluginToken = (PasswordBox)win.FindName("PwdDetPluginToken");
+            var phDetPluginToken = (TextBlock)win.FindName("PhDetPluginToken");
             var btnDetSavePluginToken = (Button)win.FindName("BtnDetSavePluginToken");
 
             // Tab 3 Language controls
@@ -3594,6 +3984,32 @@ public class CPHInline
 
             cmbCategoryFilter.Items.Add("Alle Kategorien");
             cmbCategoryFilter.SelectedIndex = 0;
+
+            cmbOwnerFilter.Items.Add("Alle Owner");
+            cmbOwnerFilter.SelectedIndex = 0;
+
+            Action<TextBox, TextBlock> attachTextPlaceholder = delegate(TextBox tb, TextBlock ph)
+            {
+                if (tb == null || ph == null) return;
+                Action sync = delegate { ph.Visibility = (tb.IsKeyboardFocused || !string.IsNullOrEmpty(tb.Text)) ? Visibility.Collapsed : Visibility.Visible; };
+                tb.GotFocus += delegate { ph.Visibility = Visibility.Collapsed; };
+                tb.LostFocus += delegate { sync(); };
+                tb.TextChanged += delegate { sync(); };
+                sync();
+            };
+            Action<PasswordBox, TextBlock> attachPasswordPlaceholder = delegate(PasswordBox pb, TextBlock ph)
+            {
+                if (pb == null || ph == null) return;
+                Action sync = delegate { ph.Visibility = (pb.IsKeyboardFocused || !string.IsNullOrEmpty(pb.Password)) ? Visibility.Collapsed : Visibility.Visible; };
+                pb.GotFocus += delegate { ph.Visibility = Visibility.Collapsed; };
+                pb.LostFocus += delegate { sync(); };
+                pb.PasswordChanged += delegate { sync(); };
+                sync();
+            };
+            attachTextPlaceholder(txtPluginSearch, phPluginSearch);
+            attachTextPlaceholder(txtAddRepoUrl, phAddRepoUrl);
+            attachPasswordPlaceholder(pwdAddRepoToken, phAddRepoToken);
+            attachPasswordPlaceholder(pwdDetPluginToken, phDetPluginToken);
 
             cmbDefaultInstallChan.Items.Add("stable");
             cmbDefaultInstallChan.Items.Add("dev");
@@ -3710,16 +4126,23 @@ public class CPHInline
                 navBtns[ni].Click += delegate { selectMainTab(captured); };
             }
 
+            List<CustomSourceEntry> loadedCustomSources = new List<CustomSourceEntry>();
+            Action refreshCustomSourcesUi = null;
+
             Action<int> selectTab1Sub = delegate(int subIdx)
             {
                 tab1SubPanel0.Visibility = subIdx == 0 ? Visibility.Visible : Visibility.Collapsed;
                 tab1SubPanel1.Visibility = subIdx == 1 ? Visibility.Visible : Visibility.Collapsed;
+                tab1SubPanel2.Visibility = subIdx == 2 ? Visibility.Visible : Visibility.Collapsed;
                 tab1SubBtn0.Style = (Style)win.FindResource(subIdx == 0 ? "PrimaryButton" : "DarkButton");
                 tab1SubBtn1.Style = (Style)win.FindResource(subIdx == 1 ? "PrimaryButton" : "DarkButton");
+                tab1SubBtn2.Style = (Style)win.FindResource(subIdx == 2 ? "PrimaryButton" : "DarkButton");
                 if (subIdx == 0) scheduleFluidResize();
+                if (subIdx == 1 && refreshCustomSourcesUi != null) refreshCustomSourcesUi();
             };
             tab1SubBtn0.Click += delegate { selectTab1Sub(0); };
             tab1SubBtn1.Click += delegate { selectTab1Sub(1); };
+            tab1SubBtn2.Click += delegate { selectTab1Sub(2); };
 
             Action<PluginCatalogEntry, string, bool, bool> runPluginDownload = delegate(PluginCatalogEntry entry, string channel, bool fullImport, bool force)
             {
@@ -3872,6 +4295,7 @@ public class CPHInline
                 string search = (txtPluginSearch.Text ?? "").Trim();
                 int filterIdx = cmbPluginFilter.SelectedIndex;
                 string selectedCat = cmbCategoryFilter.SelectedItem != null ? cmbCategoryFilter.SelectedItem.ToString() : "Alle Kategorien";
+                string selectedOwner = cmbOwnerFilter.SelectedItem != null ? cmbOwnerFilter.SelectedItem.ToString() : "Alle Owner";
 
                 var filtered = new List<PluginRuntimeItem>();
                 for (int i = 0; i < catalogItems.Count; i++)
@@ -3887,6 +4311,8 @@ public class CPHInline
                     if (filterIdx == 7 && !(it.CompatibleWithStreamerBot && it.RequirementsMet)) continue;
 
                     if (selectedCat != "Alle Kategorien" && !string.Equals(it.Entry.Category ?? "", selectedCat, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (selectedOwner != "Alle Owner" && !string.Equals(it.Entry.GetEffectiveOwner(), selectedOwner, StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     if (!string.IsNullOrEmpty(search))
@@ -4181,16 +4607,23 @@ public class CPHInline
                         txtStatus.Text = "✅ " + catStatus;
 
                         string prevCat = cmbCategoryFilter.SelectedItem != null ? cmbCategoryFilter.SelectedItem.ToString() : "Alle Kategorien";
+                        string prevOwner = cmbOwnerFilter.SelectedItem != null ? cmbOwnerFilter.SelectedItem.ToString() : "Alle Owner";
                         isBindingUi = true;
                         cmbCategoryFilter.Items.Clear();
                         cmbCategoryFilter.Items.Add("Alle Kategorien");
+                        cmbOwnerFilter.Items.Clear();
+                        cmbOwnerFilter.Items.Add("Alle Owner");
                         for (int i = 0; i < catalogItems.Count; i++)
                         {
                             string cat = (catalogItems[i].Entry.Category ?? "").Trim();
                             if (!string.IsNullOrEmpty(cat) && !cmbCategoryFilter.Items.Contains(cat))
                                 cmbCategoryFilter.Items.Add(cat);
+                            string own = catalogItems[i].Entry.GetEffectiveOwner();
+                            if (!string.IsNullOrEmpty(own) && !cmbOwnerFilter.Items.Contains(own))
+                                cmbOwnerFilter.Items.Add(own);
                         }
                         cmbCategoryFilter.SelectedItem = cmbCategoryFilter.Items.Contains(prevCat) ? prevCat : "Alle Kategorien";
+                        cmbOwnerFilter.SelectedItem = cmbOwnerFilter.Items.Contains(prevOwner) ? prevOwner : "Alle Owner";
                         isBindingUi = false;
 
                         listDetailPlugins.Items.Clear();
@@ -4201,9 +4634,152 @@ public class CPHInline
                             listDetailPlugins.SelectedIndex = 0;
                             bindDetailPanel(catalogItems[0]);
                         }
+                        if (refreshCustomSourcesUi != null) refreshCustomSourcesUi();
                         renderPluginCards();
                     }));
                 });
+            };
+
+            Action<CustomSourceEntry> bindSelectedSource = delegate(CustomSourceEntry cs)
+            {
+                if (cs == null)
+                {
+                    txtSourceSelTitle.Text = "Quelle auswählen...";
+                    txtSourceSelInfo.Text = "Wähle links eine hinzugefügte Quelle (Einzel-Repo oder Owner-Scan) aus, um sie neu zu scannen oder zu entfernen.";
+                    btnRescanSource.IsEnabled = false;
+                    btnOpenSourceGitHub.IsEnabled = false;
+                    btnRemoveSource.IsEnabled = false;
+                    return;
+                }
+                bool isOwner = cs.IsOwnerSource();
+                bool isPriv = string.Equals(cs.Visibility, "private", StringComparison.OrdinalIgnoreCase);
+                ResolveTokenForRepo(isOwner ? "" : cs.Repo, out string tokSrc, cs.Owner);
+
+                txtSourceSelTitle.Text = (isOwner ? "👤 Owner-Katalog: " + cs.Owner : "📦 Repo: " + cs.Owner + "/" + cs.Repo) + (isPriv ? "  🔒" : "");
+                var sb = new StringBuilder();
+                sb.AppendLine("Quellen-Typ:   " + (isOwner ? "Owner-Scan (alle sbot_*-Repos)" : "Einzelnes Repository"));
+                sb.AppendLine("GitHub-Owner:  " + cs.Owner);
+                if (!isOwner) sb.AppendLine("Repository:    " + cs.Repo);
+                sb.AppendLine("Sichtbarkeit:  " + (isPriv ? "🔒 Privat" : "🌐 Öffentlich"));
+                sb.AppendLine("GitHub-Token:  " + tokSrc);
+                sb.AppendLine("Hinzugefügt:   " + (string.IsNullOrWhiteSpace(cs.AddedUtc) ? "—" : cs.AddedUtc));
+                if (isOwner)
+                {
+                    int cnt = cs.DiscoveredRepos != null ? cs.DiscoveredRepos.Count : 0;
+                    sb.AppendLine("Gefundene sbot_*-Plugins (" + cnt + "):");
+                    if (cnt == 0)
+                        sb.AppendLine("  (keine gefunden)");
+                    else
+                    {
+                        for (int ri = 0; ri < cnt; ri++)
+                            sb.AppendLine("  • " + cs.DiscoveredRepos[ri].Repo + " (" + cs.DiscoveredRepos[ri].Name + ")");
+                    }
+                }
+                else if (cs.CachedManifest != null)
+                {
+                    sb.AppendLine("Plugin-Name:   " + cs.CachedManifest.Name);
+                    sb.AppendLine("Kategorie:     " + cs.CachedManifest.Category);
+                }
+                txtSourceSelInfo.Text = sb.ToString().TrimEnd();
+                btnRescanSource.IsEnabled = true;
+                btnOpenSourceGitHub.IsEnabled = true;
+                btnRemoveSource.IsEnabled = true;
+            };
+
+            refreshCustomSourcesUi = delegate
+            {
+                loadedCustomSources = LoadCustomSources();
+                int ownerCnt = 0;
+                int repoCnt = 0;
+                listCustomSources.Items.Clear();
+                for (int i = 0; i < loadedCustomSources.Count; i++)
+                {
+                    CustomSourceEntry cs = loadedCustomSources[i];
+                    bool isOwner = cs.IsOwnerSource();
+                    bool isPriv = string.Equals(cs.Visibility, "private", StringComparison.OrdinalIgnoreCase);
+                    if (isOwner)
+                    {
+                        ownerCnt++;
+                        int cnt = cs.DiscoveredRepos != null ? cs.DiscoveredRepos.Count : 0;
+                        listCustomSources.Items.Add("👤 " + cs.Owner + "  (" + cnt + " sbot_*)" + (isPriv ? " 🔒" : ""));
+                    }
+                    else
+                    {
+                        repoCnt++;
+                        listCustomSources.Items.Add("📦 " + cs.Owner + "/" + cs.Repo + (isPriv ? " 🔒" : ""));
+                    }
+                }
+                txtSourcesSummary.Text = "Standard-Katalog: " + GitHubRepoOwner + "/" + GitHubRepoName
+                    + "  •  " + loadedCustomSources.Count + " Custom Source(s) (" + ownerCnt + " Owner, " + repoCnt + " Repos)";
+                if (loadedCustomSources.Count > 0)
+                {
+                    if (listCustomSources.SelectedIndex < 0 || listCustomSources.SelectedIndex >= loadedCustomSources.Count)
+                        listCustomSources.SelectedIndex = 0;
+                    bindSelectedSource(loadedCustomSources[listCustomSources.SelectedIndex]);
+                }
+                else
+                {
+                    bindSelectedSource(null);
+                }
+            };
+
+            listCustomSources.SelectionChanged += delegate
+            {
+                int idx = listCustomSources.SelectedIndex;
+                bindSelectedSource(idx >= 0 && idx < loadedCustomSources.Count ? loadedCustomSources[idx] : null);
+            };
+            btnRescanAllSources.Click += delegate { refreshCatalogAsync(true); };
+            btnOpenSourceGitHub.Click += delegate
+            {
+                int idx = listCustomSources.SelectedIndex;
+                if (idx < 0 || idx >= loadedCustomSources.Count) return;
+                CustomSourceEntry cs = loadedCustomSources[idx];
+                openUrlSafe(cs.IsOwnerSource() ? ("https://github.com/" + cs.Owner) : ("https://github.com/" + cs.Owner + "/" + cs.Repo));
+            };
+            btnRescanSource.Click += delegate
+            {
+                int idx = listCustomSources.SelectedIndex;
+                if (idx < 0 || idx >= loadedCustomSources.Count || isCatalogBusy) return;
+                CustomSourceEntry cs = loadedCustomSources[idx];
+                string url = cs.IsOwnerSource() ? ("https://github.com/" + cs.Owner) : ("https://github.com/" + cs.Owner + "/" + cs.Repo);
+                string defChan = working.DefaultInstallChannel;
+                isCatalogBusy = true;
+                txtStatus.Text = "🔄 Scanne Quelle " + url + "...";
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    bool ok = AddOrInspectCustomRepoSource(url, "", defChan, out _, out string msg);
+                    win.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        isCatalogBusy = false;
+                        if (isWindowClosed) return;
+                        txtStatus.Text = ok ? msg : ("❌ " + msg);
+                        refreshCustomSourcesUi();
+                        refreshCatalogAsync(true);
+                    }));
+                });
+            };
+            btnRemoveSource.Click += delegate
+            {
+                int idx = listCustomSources.SelectedIndex;
+                if (idx < 0 || idx >= loadedCustomSources.Count) return;
+                CustomSourceEntry cs = loadedCustomSources[idx];
+                string label = cs.IsOwnerSource() ? ("Owner-Quelle '" + cs.Owner + "'") : (cs.Owner + "/" + cs.Repo);
+                bool delTok = chkRemoveSourceToken.IsChecked == true;
+                if (MessageBox.Show(win,
+                    "Möchtest du " + label + " wirklich aus den Custom Sources entfernen?" + (delTok ? "\n(Das zugehörige GitHub-Token wird ebenfalls gelöscht.)" : ""),
+                    "Quelle entfernen", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
+
+                if (RemoveCustomSource(cs, delTok, out string rmMsg))
+                {
+                    txtStatus.Text = rmMsg;
+                    refreshCustomSourcesUi();
+                    refreshCatalogAsync(false);
+                }
+                else
+                {
+                    MessageBox.Show(win, rmMsg, "Quelle entfernen", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             };
 
             Action<bool> addRepoFromLinkAsync = delegate(bool installImmediately)
@@ -4212,8 +4788,11 @@ public class CPHInline
                 string rawUrl = (txtAddRepoUrl.Text ?? "").Trim();
                 string optTok = (pwdAddRepoToken.Password ?? "").Trim();
                 string defChan = working.DefaultInstallChannel;
+                bool isOwnerLink = TryParseGitHubSourceUrl(rawUrl, out string parsedOwner, out _, out bool ownerOnly, out _) && ownerOnly;
                 isCatalogBusy = true;
-                txtStatus.Text = "🔗 Prüfe GitHub-Repository " + rawUrl + "...";
+                txtStatus.Text = isOwnerLink
+                    ? ("👤 Durchsuche GitHub-Owner '" + parsedOwner + "' nach sbot_*-Repos...")
+                    : ("🔗 Prüfe GitHub-Repository " + rawUrl + "...");
 
                 ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -4225,13 +4804,14 @@ public class CPHInline
                         if (!ok)
                         {
                             txtStatus.Text = "❌ " + msg;
-                            MessageBox.Show(win, msg, "GitHub-Repository hinzufügen", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            MessageBox.Show(win, msg, "GitHub-Quelle hinzufügen", MessageBoxButton.OK, MessageBoxImage.Warning);
                             return;
                         }
                         txtAddRepoUrl.Clear();
                         pwdAddRepoToken.Clear();
                         txtStatus.Text = msg;
-                        if (installImmediately && added != null && added.Entry != null)
+                        refreshCustomSourcesUi();
+                        if (installImmediately && !isOwnerLink && added != null && added.Entry != null)
                         {
                             runPluginDownload(added.Entry, defChan, true, true);
                         }
@@ -4246,6 +4826,7 @@ public class CPHInline
             txtPluginSearch.TextChanged += delegate { if (!isBindingUi) renderPluginCards(); };
             cmbPluginFilter.SelectionChanged += delegate { if (!isBindingUi) renderPluginCards(); };
             cmbCategoryFilter.SelectionChanged += delegate { if (!isBindingUi) renderPluginCards(); };
+            cmbOwnerFilter.SelectionChanged += delegate { if (!isBindingUi) renderPluginCards(); };
             btnAddRepo.Click += delegate { addRepoFromLinkAsync(false); };
             btnAddAndInstallRepo.Click += delegate { addRepoFromLinkAsync(true); };
             cmbDefaultInstallChan.SelectionChanged += delegate
