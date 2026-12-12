@@ -656,6 +656,23 @@ public class CPHInline
                 if (!string.IsNullOrWhiteSpace(gsha))
                     item.InstalledDevSha = gsha.Trim();
             }
+            if (string.IsNullOrWhiteSpace(item.InstalledDevSha))
+            {
+                string updDir = GetPluginUpdatesDir(repo);
+                if (Directory.Exists(updDir))
+                {
+                    string latestDevDir = null;
+                    DateTime latestWrite = DateTime.MinValue;
+                    string[] dirs = Directory.GetDirectories(updDir, "dev-*");
+                    for (int di = 0; di < dirs.Length; di++)
+                    {
+                        DateTime wt = Directory.GetLastWriteTimeUtc(dirs[di]);
+                        if (wt > latestWrite) { latestWrite = wt; latestDevDir = Path.GetFileName(dirs[di]); }
+                    }
+                    if (!string.IsNullOrEmpty(latestDevDir) && latestDevDir.Length > 4)
+                        item.InstalledDevSha = latestDevDir.Substring(4);
+                }
+            }
         }
         catch { }
 
@@ -944,6 +961,11 @@ public class CPHInline
             Directory.CreateDirectory(targetDir);
             string targetPath = Path.Combine(targetDir, fileName);
             AtomicWriteUtf8(targetPath, payloadText + "\n");
+
+            if (normChan == "dev" && !string.IsNullOrEmpty(checkItem.RemoteSha) && !string.IsNullOrWhiteSpace(entry.InstalledDevShaVar))
+            {
+                try { CPH.SetGlobalVar(entry.InstalledDevShaVar, checkItem.RemoteSha, true); } catch { }
+            }
 
             res.Success = true;
             res.FilePath = targetPath;
@@ -2304,14 +2326,15 @@ public class CPHInline
             </Border>
             <CheckBox x:Name=""ChkAutoUpd"" Content=""Automatische 24h-Update-Prüfung aktivieren"" Margin=""0,0,0,6""/>
             <CheckBox x:Name=""ChkNotifyChat"" Content=""Bei verfügbarem Update im Chat benachrichtigen"" Margin=""0,0,0,14""/>
-            <Border Height=""1"" Background=""#323242"" Margin=""0,0,0,12""/>
-            <TextBlock Text=""🔐 GITHUB TOKEN (OPTIONAL, ERHÖHT RATE-LIMIT AUF 5.000/H)"" Style=""{StaticResource CardTitleStyle}""/>
-            <TextBlock x:Name=""TxtTokenStatus"" Text=""Kein Token gespeichert (60 Anfragen/Stunde)"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,8""/>
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+            <TextBlock Text=""🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock x:Name=""TxtTokenStatus"" Text=""Status: wird geprüft..."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
             <PasswordBox x:Name=""PwdGitHubToken"" Style=""{StaticResource DarkPasswordBox}"" Margin=""0,0,0,8""/>
-            <StackPanel Orientation=""Horizontal"">
-              <Button x:Name=""BtnSaveToken"" Content=""🔐 Token verschlüsselt speichern"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,8,0""/>
-              <Button x:Name=""BtnClearToken"" Content=""🗑 Entfernen"" Style=""{StaticResource DangerButton}"" Padding=""10,5""/>
-            </StackPanel>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
+              <Button x:Name=""BtnSaveToken"" Grid.Column=""0"" Content=""🔒 Token verschlüsselt speichern"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnClearToken"" Grid.Column=""2"" Content=""🗑️ Entfernen"" Style=""{StaticResource DangerButton}""/>
+            </Grid>
           </StackPanel>
         </Border>
         <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
@@ -3313,10 +3336,34 @@ public class CPHInline
 
             Action refreshTokenStatus = delegate
             {
-                string tok = LoadGitHubToken();
-                txtTokenStatus.Text = string.IsNullOrEmpty(tok)
-                    ? "Kein Token gespeichert (60 Anfragen/Stunde)"
-                    : "🔐 GitHub Token aktiv (DPAPI-verschlüsselt • 5.000 Anfragen/Stunde)";
+                string envTok = "";
+                try { envTok = (Environment.GetEnvironmentVariable(GitHubTokenEnvVar) ?? "").Trim(); } catch { }
+                string tokPath = Path.Combine(GetPluginDataDir(GitHubRepoName), GitHubTokenFileName);
+                if (File.Exists(tokPath))
+                {
+                    string raw = "";
+                    try { raw = File.ReadAllText(tokPath, Encoding.UTF8).Trim(); } catch { }
+                    if (raw.StartsWith(SecretDpapiPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        txtTokenStatus.Text = "🔒 Gespeichert in data\\github_token.txt (Windows DPAPI verschlüsselt)";
+                        txtTokenStatus.Foreground = brush(74, 222, 128);
+                        return;
+                    }
+                    if (!string.IsNullOrEmpty(raw))
+                    {
+                        txtTokenStatus.Text = "⚠️ Klartext in data\\github_token.txt gefunden (wird beim Prüfen migriert)";
+                        txtTokenStatus.Foreground = brush(252, 211, 77);
+                        return;
+                    }
+                }
+                if (!string.IsNullOrEmpty(envTok))
+                {
+                    txtTokenStatus.Text = "🌐 Aktiv über Umgebungsvariable " + GitHubTokenEnvVar;
+                    txtTokenStatus.Foreground = brush(134, 239, 172);
+                    return;
+                }
+                txtTokenStatus.Text = "Kein Token hinterlegt (nur für private Repos oder höhere API-Limits nötig)";
+                txtTokenStatus.Foreground = brush(154, 154, 176);
             };
 
             rbChanStable.Checked += delegate
