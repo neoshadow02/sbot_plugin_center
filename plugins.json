@@ -12,6 +12,7 @@
       "scriptVersionVar": "PLUGINCENTER_script_version",
       "updateChannelVar": "PLUGINCENTER_update_channel",
       "installedDevShaVar": "PLUGINCENTER_installed_dev_sha",
+      "languageVar": "PLUGINCENTER_language",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["system", "installer", "updater", "gui"]
@@ -26,6 +27,7 @@
       "scriptVersionVar": "REWARDMENU_script_version",
       "updateChannelVar": "REWARDMENU_update_channel",
       "installedDevShaVar": "REWARDMENU_installed_dev_sha",
+      "languageVar": "REWARDMENU_language",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["twitch", "rewards", "menu", "sorting"]
@@ -40,6 +42,7 @@
       "scriptVersionVar": "OVERLAY_script_version",
       "updateChannelVar": "OVERLAY_update_channel",
       "installedDevShaVar": "OVERLAY_installed_dev_sha",
+      "languageVar": "OVERLAY_overlayLanguage",
       "hasOverlay": true,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["overlay", "zelda", "browser-source", "hud"]
@@ -54,6 +57,7 @@
       "scriptVersionVar": "SUBATHON_script_version",
       "updateChannelVar": "SUBATHON_update_channel",
       "installedDevShaVar": "SUBATHON_installed_dev_sha",
+      "languageVar": "SUBATHON_subathonLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["subathon", "timer", "events"]
@@ -68,6 +72,7 @@
       "scriptVersionVar": "GIVEAWAY_script_version",
       "updateChannelVar": "GIVEAWAY_giveawayUpdateChannel",
       "installedDevShaVar": "GIVEAWAY_installed_dev_sha",
+      "languageVar": "GIVEAWAY_giveawayLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["giveaway", "raffle", "community"]
@@ -82,6 +87,7 @@
       "scriptVersionVar": "heist_script_version",
       "updateChannelVar": "heist_update_channel",
       "installedDevShaVar": "heist_installed_dev_sha",
+      "languageVar": "heistLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["minigame", "chat", "points"]
@@ -96,6 +102,7 @@
       "scriptVersionVar": "MULTIRANK_script_version",
       "updateChannelVar": "MULTIRANK_updateChannel",
       "installedDevShaVar": "MULTIRANK_installed_dev_sha",
+      "languageVar": "MULTIRANK_multirankLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["ranks", "points", "leaderboard"]
@@ -110,6 +117,7 @@
       "scriptVersionVar": "AICHAT_script_version",
       "updateChannelVar": "AICHAT_aiChatUpdateChannel",
       "installedDevShaVar": "AICHAT_installed_dev_sha",
+      "languageVar": "AICHAT_aiChatLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["ai", "chat", "bot"]
@@ -124,6 +132,7 @@
       "scriptVersionVar": "SBOT_COUNTER_script_version",
       "updateChannelVar": "SBOT_COUNTER_counterUpdateChannel",
       "installedDevShaVar": "SBOT_COUNTER_installed_dev_sha",
+      "languageVar": "SBOT_COUNTER_counterLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["counter", "obs", "utility"]
@@ -138,6 +147,7 @@
       "scriptVersionVar": "STRREPLACE_script_version",
       "updateChannelVar": "STRREPLACE_strReplaceUpdateChannel",
       "installedDevShaVar": "STRREPLACE_installed_dev_sha",
+      "languageVar": "STRREPLACE_strReplaceLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["filter", "tts", "text", "utility"]
@@ -152,6 +162,7 @@
       "scriptVersionVar": "SBOT_EXCEL_script_version",
       "updateChannelVar": "SBOT_EXCEL_excelUpdateChannel",
       "installedDevShaVar": "SBOT_EXCEL_installed_dev_sha",
+      "languageVar": "SBOT_EXCEL_excelLanguage",
       "hasOverlay": false,
       "minStreamerBotVersion": "1.0.7",
       "tags": ["keys", "excel", "giveaway", "whisper"]

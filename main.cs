@@ -191,6 +191,7 @@ public class CPHInline
         public string ScriptVersionVar { get; set; } = "";
         public string UpdateChannelVar { get; set; } = "";
         public string InstalledDevShaVar { get; set; } = "";
+        public string LanguageVar { get; set; } = "";
         public bool HasOverlay { get; set; } = false;
         public string MinStreamerBotVersion { get; set; } = "1.0.7";
         public List<string> Tags { get; set; } = new List<string>();
@@ -240,6 +241,16 @@ public class CPHInline
         public string PayloadText { get; set; } = "";
         public string ReleaseUrl { get; set; } = "";
         public string ErrorMessage { get; set; } = "";
+    }
+
+    private class BatchLanguageApplyResult
+    {
+        public string TargetLanguage { get; set; } = "";
+        public bool Rejected { get; set; }
+        public string RejectReason { get; set; } = "";
+        public List<string> UpdatedPlugins { get; set; } = new List<string>();
+        public List<string> SkippedPlugins { get; set; } = new List<string>();
+        public List<string> FailedPlugins { get; set; } = new List<string>();
     }
 
     private class PluginVarDescriptor
@@ -422,17 +433,17 @@ public class CPHInline
     {
         return new List<PluginCatalogEntry>
         {
-            new PluginCatalogEntry { Repo = "sbot_plugin_center", Name = "Plugin Center", Icon = "🧩", Category = "System & Management", Description = "Zentraler Plugin-Manager & Installer für alle öffentlichen sbot_*-Plugins inkl. Update-Prüfung und Stable/Dev-Switch.", OpenGuiAction = "[Plugin Center] - Settings GUI - Open GUI", ScriptVersionVar = "PLUGINCENTER_script_version", UpdateChannelVar = "PLUGINCENTER_update_channel", InstalledDevShaVar = "PLUGINCENTER_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "system", "installer", "updater" } },
-            new PluginCatalogEntry { Repo = "sbot_rewardmenu", Name = "Reward Menu Controller", Icon = "🎛️", Category = "Twitch Rewards", Description = "Verschachtelbare Kanalpunkte-Submenüs, Live-Simulator und ID-erhaltendes Umbenennen (01_ / Zero-Width).", OpenGuiAction = "[Reward Menu] - Settings GUI - Open GUI", ScriptVersionVar = "REWARDMENU_script_version", UpdateChannelVar = "REWARDMENU_update_channel", InstalledDevShaVar = "REWARDMENU_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "twitch", "rewards", "menu" } },
-            new PluginCatalogEntry { Repo = "sbot_overlay_zelda", Name = "Zelda Overlay Suite", Icon = "🛡️", Category = "Overlays & Visuals", Description = "Interaktives Zelda-Overlay (Ocarina, Wind Waker, HUD, Startscreen, Credits, Subathon & Giveaway-Widget).", OpenGuiAction = "[Zelda Overlay] - Settings GUI - Open GUI", ScriptVersionVar = "OVERLAY_script_version", UpdateChannelVar = "OVERLAY_update_channel", InstalledDevShaVar = "OVERLAY_installed_dev_sha", HasOverlay = true, MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "overlay", "zelda", "hud" } },
-            new PluginCatalogEntry { Repo = "sbot_subathon", Name = "Subathon Timer", Icon = "⏱️", Category = "Stream Events", Description = "Flexibler Subathon-Countdown-Timer mit Event-Zeitgutschrift/-abzug, Caps, Pause und Settings-GUI.", OpenGuiAction = "[Subathon] - Settings GUI - Open GUI", ScriptVersionVar = "SUBATHON_script_version", UpdateChannelVar = "SUBATHON_update_channel", InstalledDevShaVar = "SUBATHON_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "subathon", "timer", "events" } },
-            new PluginCatalogEntry { Repo = "sbot_giveaway", Name = "Giveaway Manager", Icon = "🎁", Category = "Community & Games", Description = "Komplettes Giveaway-System mit Ticket-Multiplikatoren, Sub-Bonus, Ausschlusslisten und Auslosung.", OpenGuiAction = "[Giveaway] - Settings GUI - Open GUI", ScriptVersionVar = "GIVEAWAY_script_version", UpdateChannelVar = "GIVEAWAY_giveawayUpdateChannel", InstalledDevShaVar = "GIVEAWAY_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "giveaway", "raffle" } },
-            new PluginCatalogEntry { Repo = "sbot_bankheist", Name = "Bankheist Minigame", Icon = "💰", Category = "Community & Games", Description = "Interaktives Chat-Minigame (Banküberfall) mit Gruppen-Chancen, Cooldowns und Rängen.", OpenGuiAction = "[Bankheist] - Settings GUI - Open GUI", ScriptVersionVar = "heist_script_version", UpdateChannelVar = "heist_update_channel", InstalledDevShaVar = "heist_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "minigame", "chat" } },
-            new PluginCatalogEntry { Repo = "sbot_multirank", Name = "MultiRank & Punkte-System", Icon = "🏆", Category = "Community & Games", Description = "Mehrere unabhängige Rang- und Punktesysteme mit Leaderboards und MixItUp-Migration.", OpenGuiAction = "[Multirank] - Settings GUI - Open GUI", ScriptVersionVar = "MULTIRANK_script_version", UpdateChannelVar = "MULTIRANK_updateChannel", InstalledDevShaVar = "MULTIRANK_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ranks", "points", "leaderboard" } },
-            new PluginCatalogEntry { Repo = "sbot_ai_chat", Name = "AI Chat Assistant", Icon = "🤖", Category = "Chat & Automation", Description = "KI-gestützter Chat-Assistent mit Persönlichkeiten, Cooldowns, Filtern und sicherer API-Key-Verwaltung.", OpenGuiAction = "[AI Chat] - Settings GUI - Open GUI", ScriptVersionVar = "AICHAT_script_version", UpdateChannelVar = "AICHAT_aiChatUpdateChannel", InstalledDevShaVar = "AICHAT_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ai", "chat" } },
-            new PluginCatalogEntry { Repo = "sbot_counter", Name = "Universal Counter", Icon = "🔢", Category = "Utilities", Description = "Beliebig viele benutzerdefinierte Stream-Zähler (Tode, Siege, Wins) inkl. OBS-Textdatei-Export.", OpenGuiAction = "[Counter] - Settings GUI - Open GUI", ScriptVersionVar = "SBOT_COUNTER_script_version", UpdateChannelVar = "SBOT_COUNTER_counterUpdateChannel", InstalledDevShaVar = "SBOT_COUNTER_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "counter", "obs" } },
-            new PluginCatalogEntry { Repo = "sbot_stringreplace", Name = "String Replace & Filter", Icon = "✂️", Category = "Utilities", Description = "Regelbasierte Textersetzung und Wörterbuch-Filter für TTS, Overlays und Chat-Nachrichten.", OpenGuiAction = "[String Replace] - Settings GUI - Open GUI", ScriptVersionVar = "STRREPLACE_script_version", UpdateChannelVar = "STRREPLACE_strReplaceUpdateChannel", InstalledDevShaVar = "STRREPLACE_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "filter", "tts" } },
-            new PluginCatalogEntry { Repo = "sbot_excel_key_manager", Name = "Excel Key Manager", Icon = "🔑", Category = "Utilities", Description = "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper.", OpenGuiAction = "[Excel Key Manager] - Settings GUI - Open GUI", ScriptVersionVar = "SBOT_EXCEL_script_version", UpdateChannelVar = "SBOT_EXCEL_excelUpdateChannel", InstalledDevShaVar = "SBOT_EXCEL_installed_dev_sha", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "keys", "excel", "whisper" } }
+            new PluginCatalogEntry { Repo = "sbot_plugin_center", Name = "Plugin Center", Icon = "🧩", Category = "System & Management", Description = "Zentraler Plugin-Manager & Installer für alle öffentlichen sbot_*-Plugins inkl. Update-Prüfung und Stable/Dev-Switch.", OpenGuiAction = "[Plugin Center] - Settings GUI - Open GUI", ScriptVersionVar = "PLUGINCENTER_script_version", UpdateChannelVar = "PLUGINCENTER_update_channel", InstalledDevShaVar = "PLUGINCENTER_installed_dev_sha", LanguageVar = "PLUGINCENTER_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "system", "installer", "updater" } },
+            new PluginCatalogEntry { Repo = "sbot_rewardmenu", Name = "Reward Menu Controller", Icon = "🎛️", Category = "Twitch Rewards", Description = "Verschachtelbare Kanalpunkte-Submenüs, Live-Simulator und ID-erhaltendes Umbenennen (01_ / Zero-Width).", OpenGuiAction = "[Reward Menu] - Settings GUI - Open GUI", ScriptVersionVar = "REWARDMENU_script_version", UpdateChannelVar = "REWARDMENU_update_channel", InstalledDevShaVar = "REWARDMENU_installed_dev_sha", LanguageVar = "REWARDMENU_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "twitch", "rewards", "menu" } },
+            new PluginCatalogEntry { Repo = "sbot_overlay_zelda", Name = "Zelda Overlay Suite", Icon = "🛡️", Category = "Overlays & Visuals", Description = "Interaktives Zelda-Overlay (Ocarina, Wind Waker, HUD, Startscreen, Credits, Subathon & Giveaway-Widget).", OpenGuiAction = "[Zelda Overlay] - Settings GUI - Open GUI", ScriptVersionVar = "OVERLAY_script_version", UpdateChannelVar = "OVERLAY_update_channel", InstalledDevShaVar = "OVERLAY_installed_dev_sha", LanguageVar = "OVERLAY_overlayLanguage", HasOverlay = true, MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "overlay", "zelda", "hud" } },
+            new PluginCatalogEntry { Repo = "sbot_subathon", Name = "Subathon Timer", Icon = "⏱️", Category = "Stream Events", Description = "Flexibler Subathon-Countdown-Timer mit Event-Zeitgutschrift/-abzug, Caps, Pause und Settings-GUI.", OpenGuiAction = "[Subathon] - Settings GUI - Open GUI", ScriptVersionVar = "SUBATHON_script_version", UpdateChannelVar = "SUBATHON_update_channel", InstalledDevShaVar = "SUBATHON_installed_dev_sha", LanguageVar = "SUBATHON_subathonLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "subathon", "timer", "events" } },
+            new PluginCatalogEntry { Repo = "sbot_giveaway", Name = "Giveaway Manager", Icon = "🎁", Category = "Community & Games", Description = "Komplettes Giveaway-System mit Ticket-Multiplikatoren, Sub-Bonus, Ausschlusslisten und Auslosung.", OpenGuiAction = "[Giveaway] - Settings GUI - Open GUI", ScriptVersionVar = "GIVEAWAY_script_version", UpdateChannelVar = "GIVEAWAY_giveawayUpdateChannel", InstalledDevShaVar = "GIVEAWAY_installed_dev_sha", LanguageVar = "GIVEAWAY_giveawayLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "giveaway", "raffle" } },
+            new PluginCatalogEntry { Repo = "sbot_bankheist", Name = "Bankheist Minigame", Icon = "💰", Category = "Community & Games", Description = "Interaktives Chat-Minigame (Banküberfall) mit Gruppen-Chancen, Cooldowns und Rängen.", OpenGuiAction = "[Bankheist] - Settings GUI - Open GUI", ScriptVersionVar = "heist_script_version", UpdateChannelVar = "heist_update_channel", InstalledDevShaVar = "heist_installed_dev_sha", LanguageVar = "heistLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "minigame", "chat" } },
+            new PluginCatalogEntry { Repo = "sbot_multirank", Name = "MultiRank & Punkte-System", Icon = "🏆", Category = "Community & Games", Description = "Mehrere unabhängige Rang- und Punktesysteme mit Leaderboards und MixItUp-Migration.", OpenGuiAction = "[Multirank] - Settings GUI - Open GUI", ScriptVersionVar = "MULTIRANK_script_version", UpdateChannelVar = "MULTIRANK_updateChannel", InstalledDevShaVar = "MULTIRANK_installed_dev_sha", LanguageVar = "MULTIRANK_multirankLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ranks", "points", "leaderboard" } },
+            new PluginCatalogEntry { Repo = "sbot_ai_chat", Name = "AI Chat Assistant", Icon = "🤖", Category = "Chat & Automation", Description = "KI-gestützter Chat-Assistent mit Persönlichkeiten, Cooldowns, Filtern und sicherer API-Key-Verwaltung.", OpenGuiAction = "[AI Chat] - Settings GUI - Open GUI", ScriptVersionVar = "AICHAT_script_version", UpdateChannelVar = "AICHAT_aiChatUpdateChannel", InstalledDevShaVar = "AICHAT_installed_dev_sha", LanguageVar = "AICHAT_aiChatLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ai", "chat" } },
+            new PluginCatalogEntry { Repo = "sbot_counter", Name = "Universal Counter", Icon = "🔢", Category = "Utilities", Description = "Beliebig viele benutzerdefinierte Stream-Zähler (Tode, Siege, Wins) inkl. OBS-Textdatei-Export.", OpenGuiAction = "[Counter] - Settings GUI - Open GUI", ScriptVersionVar = "SBOT_COUNTER_script_version", UpdateChannelVar = "SBOT_COUNTER_counterUpdateChannel", InstalledDevShaVar = "SBOT_COUNTER_installed_dev_sha", LanguageVar = "SBOT_COUNTER_counterLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "counter", "obs" } },
+            new PluginCatalogEntry { Repo = "sbot_stringreplace", Name = "String Replace & Filter", Icon = "✂️", Category = "Utilities", Description = "Regelbasierte Textersetzung und Wörterbuch-Filter für TTS, Overlays und Chat-Nachrichten.", OpenGuiAction = "[String Replace] - Settings GUI - Open GUI", ScriptVersionVar = "STRREPLACE_script_version", UpdateChannelVar = "STRREPLACE_strReplaceUpdateChannel", InstalledDevShaVar = "STRREPLACE_installed_dev_sha", LanguageVar = "STRREPLACE_strReplaceLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "filter", "tts" } },
+            new PluginCatalogEntry { Repo = "sbot_excel_key_manager", Name = "Excel Key Manager", Icon = "🔑", Category = "Utilities", Description = "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper.", OpenGuiAction = "[Excel Key Manager] - Settings GUI - Open GUI", ScriptVersionVar = "SBOT_EXCEL_script_version", UpdateChannelVar = "SBOT_EXCEL_excelUpdateChannel", InstalledDevShaVar = "SBOT_EXCEL_installed_dev_sha", LanguageVar = "SBOT_EXCEL_excelLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "keys", "excel", "whisper" } }
         };
     }
 
@@ -891,6 +902,192 @@ public class CPHInline
             CPH.LogError($"{LogTag} SwitchPluginChannel({repo}) error: {statusMessage}");
             return false;
         }
+    }
+
+    private static bool IsStandardBroadcastLanguage(string lang, out string normalized)
+    {
+        normalized = (lang ?? "").Trim().ToLowerInvariant();
+        switch (normalized)
+        {
+            case "de":
+            case "en":
+            case "es":
+            case "fr":
+            case "pt-br":
+            case "tr":
+            case "nl":
+            case "pl":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static string ResolveKnownLanguageVar(string repo, string entryLangVar)
+    {
+        if (!string.IsNullOrWhiteSpace(entryLangVar)) return entryLangVar.Trim();
+        if (string.IsNullOrWhiteSpace(repo)) return "";
+        List<PluginCatalogEntry> fallback = CreateBuiltInFallbackCatalog();
+        for (int i = 0; i < fallback.Count; i++)
+        {
+            if (string.Equals(fallback[i].Repo, repo.Trim(), StringComparison.OrdinalIgnoreCase))
+                return fallback[i].LanguageVar ?? "";
+        }
+        return "";
+    }
+
+    private List<PluginCatalogEntry> CollectInstalledPluginTargetsForLanguageSync(IList<PluginRuntimeItem> knownItems)
+    {
+        var byRepo = new Dictionary<string, PluginCatalogEntry>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. Add known installed catalog items
+        if (knownItems != null)
+        {
+            for (int i = 0; i < knownItems.Count; i++)
+            {
+                PluginRuntimeItem it = knownItems[i];
+                if (it == null || it.Entry == null || !it.IsInstalled) continue;
+                string repo = (it.Entry.Repo ?? "").Trim();
+                if (string.IsNullOrEmpty(repo) || !StrictRepoNameRegex.IsMatch(repo)) continue;
+                if (!byRepo.ContainsKey(repo))
+                    byRepo[repo] = it.Entry;
+            }
+        }
+
+        // 2. Fallback scan: built-in catalog entries installed locally (e.g. if catalog was filtered or not yet loaded)
+        List<PluginCatalogEntry> builtIn = CreateBuiltInFallbackCatalog();
+        for (int i = 0; i < builtIn.Count; i++)
+        {
+            PluginCatalogEntry b = builtIn[i];
+            if (byRepo.ContainsKey(b.Repo)) continue;
+            PluginRuntimeItem inspected = InspectLocalPluginState(b, "stable");
+            if (inspected.IsInstalled)
+                byRepo[b.Repo] = b;
+        }
+
+        // 3. Disk scan: any additional local plugins\sbot_*\data\settings.json
+        try
+        {
+            string pluginsRoot = Path.Combine(GetStreamerBotRootDir(), PluginsRootFolderName);
+            if (Directory.Exists(pluginsRoot))
+            {
+                string[] dirs = Directory.GetDirectories(pluginsRoot, "sbot_*");
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    string repo = Path.GetFileName(dirs[i]);
+                    if (string.IsNullOrWhiteSpace(repo) || !StrictRepoNameRegex.IsMatch(repo)) continue;
+                    if (byRepo.ContainsKey(repo)) continue;
+                    string sp = Path.Combine(GetPluginDataDir(repo), PluginSettingsFileName);
+                    if (File.Exists(sp))
+                    {
+                        byRepo[repo] = new PluginCatalogEntry
+                        {
+                            Repo = repo,
+                            Name = repo,
+                            LanguageVar = ResolveKnownLanguageVar(repo, "")
+                        };
+                    }
+                }
+            }
+        }
+        catch { }
+
+        var list = new List<PluginCatalogEntry>(byRepo.Values);
+        list.Sort(delegate(PluginCatalogEntry a, PluginCatalogEntry b)
+        {
+            return string.Compare(a.Name ?? a.Repo, b.Name ?? b.Repo, StringComparison.OrdinalIgnoreCase);
+        });
+        return list;
+    }
+
+    private BatchLanguageApplyResult ApplyLanguageToAllInstalledPlugins(string targetLanguage, IList<PluginRuntimeItem> knownItems, PluginCenterSettings selfWorkingSettings)
+    {
+        var result = new BatchLanguageApplyResult();
+        if (!IsStandardBroadcastLanguage(targetLanguage, out string normLang))
+        {
+            result.Rejected = true;
+            result.RejectReason = "Bitte eine der 8 Standardsprachen (de, en, es, fr, pt-br, tr, nl, pl) auswählen — 'custom' gilt nur für Plugin Center.";
+            return result;
+        }
+        result.TargetLanguage = normLang;
+
+        List<PluginCatalogEntry> targets = CollectInstalledPluginTargetsForLanguageSync(knownItems);
+        for (int i = 0; i < targets.Count; i++)
+        {
+            PluginCatalogEntry entry = targets[i];
+            string repo = (entry.Repo ?? "").Trim();
+            string displayName = string.IsNullOrWhiteSpace(entry.Name) ? repo : entry.Name;
+
+            if (string.Equals(repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    PluginCenterSettings s = selfWorkingSettings != null ? selfWorkingSettings : GetLoadedSettings();
+                    s.Language = normLang;
+                    SaveSettingsWithBackup(s, createBackup: true);
+                    result.UpdatedPlugins.Add(displayName);
+                }
+                catch (Exception ex)
+                {
+                    result.FailedPlugins.Add(displayName + " (" + SanitizeLogText(ex.Message) + ")");
+                }
+                continue;
+            }
+
+            string dataDir = GetPluginDataDir(repo);
+            string settingsPath = Path.Combine(dataDir, PluginSettingsFileName);
+            string backupsDir = GetPluginBackupsDir(repo);
+            string langVar = ResolveKnownLanguageVar(repo, entry.LanguageVar);
+
+            bool touched = false;
+            try
+            {
+                if (File.Exists(settingsPath))
+                {
+                    Directory.CreateDirectory(backupsDir);
+                    string bakName = "settings_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".json";
+                    try
+                    {
+                        File.Copy(settingsPath, Path.Combine(backupsDir, bakName), true);
+                        string[] baks = Directory.GetFiles(backupsDir, "settings_*.json");
+                        Array.Sort(baks, StringComparer.OrdinalIgnoreCase);
+                        for (int bi = 0; bi < baks.Length - MaxSettingsBackups; bi++)
+                            try { File.Delete(baks[bi]); } catch { }
+                    }
+                    catch { }
+
+                    string raw = File.ReadAllText(settingsPath, Encoding.UTF8);
+                    JObject obj = JObject.Parse(raw);
+                    obj["Language"] = normLang;
+                    AtomicWriteUtf8(settingsPath, obj.ToString(Formatting.Indented));
+                    touched = true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(langVar))
+                {
+                    CPH.SetGlobalVar(langVar, normLang, true);
+                    touched = true;
+                }
+
+                if (touched)
+                {
+                    result.UpdatedPlugins.Add(displayName);
+                    CPH.LogInfo($"{LogTag} Language synced for {repo} -> {normLang}");
+                }
+                else
+                {
+                    result.SkippedPlugins.Add(displayName);
+                }
+            }
+            catch (Exception ex)
+            {
+                string err = SanitizeLogText(ex.Message);
+                result.FailedPlugins.Add(displayName + " (" + err + ")");
+                CPH.LogError($"{LogTag} ApplyLanguage({repo}) failed: {err}");
+            }
+        }
+
+        return result;
     }
 
     private PackageDownloadResult DownloadPluginPackage(PluginCatalogEntry entry, string channel, bool fullImport, bool forceDownload, PluginRuntimeItem state)
@@ -2277,11 +2474,18 @@ public class CPHInline
           <RowDefinition Height=""*""/>
         </Grid.RowDefinitions>
         <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""14,10"">
-          <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
-            <TextBlock Text=""🌐 Aktive Sprache:"" VerticalAlignment=""Center"" FontWeight=""SemiBold"" Margin=""0,0,10,0""/>
-            <ComboBox x:Name=""CmbLang"" Width=""170"" Style=""{StaticResource DarkComboBox}""/>
-            <Button x:Name=""BtnLoadTemplate"" Content=""📋 Vorlage in Custom übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""12,0,8,0""/>
-            <Button x:Name=""BtnResetTexts"" Content=""↺ Zurücksetzen"" Style=""{StaticResource DarkButton}""/>
+          <StackPanel>
+            <WrapPanel VerticalAlignment=""Center"">
+              <TextBlock Text=""🌐 Aktive Sprache:"" VerticalAlignment=""Center"" FontWeight=""SemiBold"" Margin=""0,0,10,0""/>
+              <ComboBox x:Name=""CmbLang"" Width=""170"" Style=""{StaticResource DarkComboBox}""/>
+              <Button x:Name=""BtnLoadTemplate"" Content=""📋 Vorlage in Custom übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""12,0,8,0""/>
+              <Button x:Name=""BtnResetTexts"" Content=""↺ Zurücksetzen"" Style=""{StaticResource DarkButton}""/>
+            </WrapPanel>
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,10,0,10""/>
+            <WrapPanel VerticalAlignment=""Center"">
+              <Button x:Name=""BtnApplyLangAll"" Content=""🌍 Sprache in alle Plugins übernehmen"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,12,0""/>
+              <TextBlock x:Name=""TxtApplyLangAllHint"" Text=""Übernimmt die gewählte Sprache in alle lokal installierten sbot_*-Plugins (settings.json inkl. Backup &amp; Global-Variable)."" Style=""{StaticResource HintStyle}"" VerticalAlignment=""Center"" TextWrapping=""Wrap""/>
+            </WrapPanel>
           </StackPanel>
         </Border>
         <Grid Grid.Row=""2"">
@@ -2540,6 +2744,7 @@ public class CPHInline
             var cmbLang = (ComboBox)win.FindName("CmbLang");
             var btnLoadTemplate = (Button)win.FindName("BtnLoadTemplate");
             var btnResetTexts = (Button)win.FindName("BtnResetTexts");
+            var btnApplyLangAll = (Button)win.FindName("BtnApplyLangAll");
             var listMsgs = (ListBox)win.FindName("ListMsgs");
             var lblEditKey = (TextBlock)win.FindName("LblEditKey");
             var txtMsgEditor = (TextBox)win.FindName("TxtMsgEditor");
@@ -3252,6 +3457,56 @@ public class CPHInline
                 loadSelectedMsg();
             };
             btnResetTexts.Click += delegate { working.CustomMessages.Clear(); loadSelectedMsg(); };
+            btnApplyLangAll.Click += delegate
+            {
+                string selectedLang = cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : "de";
+                if (!IsStandardBroadcastLanguage(selectedLang, out string normLang))
+                {
+                    MessageBox.Show(win,
+                        "Die Auswahl 'custom' gilt nur für die benutzerdefinierten Texte von Plugin Center.\n\nBitte wähle zuerst eine der 8 Standardsprachen (de, en, es, fr, pt-br, tr, nl, pl) aus.",
+                        "Sprache in alle Plugins übernehmen", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                List<PluginCatalogEntry> targets = CollectInstalledPluginTargetsForLanguageSync(catalogItems);
+                if (targets.Count == 0)
+                {
+                    MessageBox.Show(win, "Es wurden keine lokal installierten sbot_*-Plugins gefunden.", "Sprache in alle Plugins übernehmen", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var preview = new StringBuilder();
+                preview.AppendLine("Soll die Sprache '" + normLang.ToUpperInvariant() + "' für alle " + targets.Count + " installierten Plugins übernommen werden?");
+                preview.AppendLine();
+                for (int ti = 0; ti < targets.Count; ti++)
+                    preview.AppendLine("• " + (string.IsNullOrWhiteSpace(targets[ti].Name) ? targets[ti].Repo : targets[ti].Name));
+                preview.AppendLine();
+                preview.Append("Vor dem Überschreiben wird automatisch ein Backup jeder settings.json angelegt.");
+
+                if (MessageBox.Show(win, preview.ToString(), "Sprache zentral übernehmen", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
+
+                BatchLanguageApplyResult applyRes = ApplyLanguageToAllInstalledPlugins(normLang, catalogItems, working);
+                if (applyRes.Rejected)
+                {
+                    MessageBox.Show(win, applyRes.RejectReason, "Sprache zentral übernehmen", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                var summary = new StringBuilder();
+                summary.AppendLine("Sprache '" + normLang.ToUpperInvariant() + "' wurde übernommen:");
+                summary.AppendLine();
+                summary.AppendLine("✅ Aktualisiert (" + applyRes.UpdatedPlugins.Count + "): " + (applyRes.UpdatedPlugins.Count > 0 ? string.Join(", ", applyRes.UpdatedPlugins.ToArray()) : "—"));
+                if (applyRes.SkippedPlugins.Count > 0)
+                    summary.AppendLine("⏭️ Übersprungen (" + applyRes.SkippedPlugins.Count + "): " + string.Join(", ", applyRes.SkippedPlugins.ToArray()));
+                if (applyRes.FailedPlugins.Count > 0)
+                    summary.AppendLine("❌ Fehler (" + applyRes.FailedPlugins.Count + "): " + string.Join(", ", applyRes.FailedPlugins.ToArray()));
+
+                txtStatus.Text = "Sprache '" + normLang.ToUpperInvariant() + "' in " + applyRes.UpdatedPlugins.Count + " Plugin(s) übernommen" +
+                    (applyRes.FailedPlugins.Count > 0 ? (" (" + applyRes.FailedPlugins.Count + " Fehler)") : ".");
+                MessageBox.Show(win, summary.ToString(), "Sprache zentral übernommen", MessageBoxButton.OK,
+                    applyRes.FailedPlugins.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            };
 
             // Tab 4: Self-Updater events
             Action<string> styleUpdateBanner = delegate(string state)
