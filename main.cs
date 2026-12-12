@@ -98,7 +98,7 @@ public class CPHInline
     private static readonly Regex StrictRepoNameRegex = new Regex(@"^[A-Za-z0-9._-]{2,80}$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictTagNameRegex = new Regex(@"^[vV]?\d+\.\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictCleanVersionRegex = new Regex(@"^\d+\.\d+(?:\.\d+){0,2}$", RegexOptions.Compiled, RegexTimeout);
-    private static readonly Regex StrictShaRegex = new Regex(@"^[0-9a-fA-F]{7,40}$", RegexOptions.Compiled, RegexTimeout);
+    private static readonly Regex StrictShaRegex = new Regex(@"^[0-9a-fA-F]{7,64}$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictFolderRegex = new Regex(@"^(?:\d+\.\d+(?:\.\d+){0,2}|dev-[0-9a-f]{7,12})$", RegexOptions.Compiled, RegexTimeout);
 
     private static readonly string[] MessageKeys = new string[]
@@ -207,6 +207,7 @@ public class CPHInline
         public string LocalPluginDir { get; set; } = "";
         public string RemoteVersion { get; set; } = "";
         public string RemoteSha { get; set; } = "";
+        public string RemoteDate { get; set; } = "";
         public string RemoteTagOrRef { get; set; } = "";
         public string RemoteReleaseUrl { get; set; } = "";
         public bool RemoteChecked { get; set; }
@@ -220,6 +221,7 @@ public class CPHInline
         public string Channel { get; set; }
         public string RemoteVersion { get; set; }
         public string RemoteSha { get; set; }
+        public string RemoteDate { get; set; }
         public string TagOrRef { get; set; }
         public string ReleaseUrl { get; set; }
         public string ErrorMessage { get; set; }
@@ -706,9 +708,17 @@ public class CPHInline
                 if (string.IsNullOrWhiteSpace(sha) || !StrictShaRegex.IsMatch(sha))
                     throw new Exception("Ungültige Dev-Commit-SHA von GitHub.");
                 string shortSha = sha.Substring(0, Math.Min(7, sha.Length)).ToLowerInvariant();
+                string commitDate = "";
+                if (obj["commit"] != null && obj["commit"]["author"] != null && obj["commit"]["author"]["date"] != null)
+                {
+                    string rawDate = obj["commit"]["author"]["date"].Value<string>() ?? "";
+                    if (DateTime.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime dt))
+                        commitDate = dt.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+                }
                 fresh.RemoteSha = sha;
+                fresh.RemoteDate = commitDate;
                 fresh.TagOrRef = sha;
-                fresh.RemoteVersion = "dev-" + shortSha;
+                fresh.RemoteVersion = "Commit " + shortSha + (string.IsNullOrEmpty(commitDate) ? "" : (" (" + commitDate + ")"));
                 fresh.ReleaseUrl = "https://github.com/" + GitHubRepoOwner + "/" + repo + "/tree/dev";
             }
             else
@@ -720,10 +730,18 @@ public class CPHInline
                 if (string.IsNullOrWhiteSpace(tag) || !StrictTagNameRegex.IsMatch(tag.Trim()))
                     throw new Exception("Kein gültiges Stable-Release gefunden.");
                 fresh.TagOrRef = tag.Trim();
-                fresh.RemoteVersion = CleanVersionString(tag.Trim());
+                fresh.RemoteVersion = "v" + CleanVersionString(tag.Trim());
                 string htmlUrl = obj["html_url"] != null ? obj["html_url"].Value<string>() : "";
                 fresh.ReleaseUrl = ValidateReleaseUrl(htmlUrl, repo);
             }
+        }
+        catch (WebException wex)
+        {
+            HttpWebResponse hresp = wex.Response as HttpWebResponse;
+            if (hresp != null && (int)hresp.StatusCode == 404 && normChan == "stable")
+                fresh.ErrorMessage = "Noch kein Stable-Release veröffentlicht (auf DEV wechseln)";
+            else
+                fresh.ErrorMessage = SanitizeLogText(wex.Message);
         }
         catch (Exception ex)
         {
@@ -742,6 +760,7 @@ public class CPHInline
         item.RemoteChecked = true;
         item.RemoteVersion = c.RemoteVersion ?? "";
         item.RemoteSha = c.RemoteSha ?? "";
+        item.RemoteDate = c.RemoteDate ?? "";
         item.RemoteTagOrRef = c.TagOrRef ?? "";
         item.RemoteReleaseUrl = c.ReleaseUrl ?? "";
         item.RemoteError = c.ErrorMessage ?? "";
@@ -772,6 +791,38 @@ public class CPHInline
     // =========================================================================
     // CHANNEL SWITCHER & SHA-256 VERIFIED PACKAGE DOWNLOADER
     // =========================================================================
+    private static string FormatInstalledVersionDisplay(PluginRuntimeItem item)
+    {
+        if (item == null || !item.IsInstalled) return "(nicht installiert)";
+        string baseVer = string.IsNullOrWhiteSpace(item.InstalledVersion)
+            ? "installiert"
+            : (item.InstalledVersion.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? item.InstalledVersion : ("v" + item.InstalledVersion));
+        if (string.Equals(item.ActiveChannel, "dev", StringComparison.OrdinalIgnoreCase))
+        {
+            string sha = (item.InstalledDevSha ?? "").Trim();
+            string shortSha = sha.Length >= 7 ? sha.Substring(0, 7).ToLowerInvariant() : (sha.Length > 0 ? sha.ToLowerInvariant() : "unbekannt");
+            return baseVer + " • Commit " + shortSha;
+        }
+        return baseVer;
+    }
+
+    private static string FormatRemoteVersionDisplay(PluginRuntimeItem item)
+    {
+        if (item == null || !item.RemoteChecked) return "(nicht geprüft)";
+        if (!string.IsNullOrEmpty(item.RemoteError)) return "⚠️ " + item.RemoteError;
+        if (string.Equals(item.ActiveChannel, "dev", StringComparison.OrdinalIgnoreCase))
+        {
+            string sha = (item.RemoteSha ?? "").Trim();
+            string shortSha = sha.Length >= 7 ? sha.Substring(0, 7).ToLowerInvariant() : sha.ToLowerInvariant();
+            string datePart = string.IsNullOrEmpty(item.RemoteDate) ? "" : (" (" + item.RemoteDate + ")");
+            string verPrefix = !string.IsNullOrWhiteSpace(item.InstalledVersion) && item.InstalledVersion.IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0
+                ? ((item.InstalledVersion.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? item.InstalledVersion : ("v" + item.InstalledVersion)) + " • ")
+                : "DEV • ";
+            return verPrefix + "Commit " + shortSha + datePart;
+        }
+        return item.RemoteVersion ?? "";
+    }
+
     private bool SwitchPluginChannel(PluginCatalogEntry entry, string targetChannel, out string statusMessage)
     {
         statusMessage = "";
@@ -2735,10 +2786,10 @@ public class CPHInline
                 txtDetailDesc.Text = e.Description;
 
                 var sb = new StringBuilder();
-                sb.AppendLine("Status:              " + (item.IsInstalled ? (item.UpdateAvailable ? "🔴 Update verfügbar" : "🟢 Installiert") : "⚪ Nicht installiert"));
-                sb.AppendLine("Installierte Ver.:   " + (string.IsNullOrEmpty(item.InstalledVersion) ? "(unbekannt / nicht installiert)" : ("v" + item.InstalledVersion)));
+                sb.AppendLine("Status:              " + (item.IsInstalled ? (item.UpdateAvailable ? "🔴 Update verfügbar" : "🟢 Aktuell / Installiert") : "⚪ Nicht installiert"));
+                sb.AppendLine("Installierte Ver.:   " + FormatInstalledVersionDisplay(item));
                 sb.AppendLine("Aktiver Kanal:       " + item.ActiveChannel.ToUpperInvariant());
-                sb.AppendLine("Remote-Version:      " + (item.RemoteChecked ? (string.IsNullOrEmpty(item.RemoteError) ? item.RemoteVersion : ("⚠️ " + item.RemoteError)) : "(noch nicht geprüft)"));
+                sb.AppendLine("Remote-Version:      " + FormatRemoteVersionDisplay(item));
                 sb.AppendLine("Lokaler Ordner:      " + FormatChatSafePath(item.LocalPluginDir));
                 sb.AppendLine("Settings-GUI Action: " + (string.IsNullOrEmpty(e.OpenGuiAction) ? "—" : e.OpenGuiAction));
                 txtDetailStatusBox.Text = sb.ToString().TrimEnd();
@@ -2865,16 +2916,17 @@ public class CPHInline
                         Margin = new Thickness(0, 0, 0, 8)
                     });
 
-                    // Version info
+                    // Version info (unified format for Stable & Dev)
                     string verLine = it.IsInstalled
-                        ? ("Lokal: " + (string.IsNullOrEmpty(it.InstalledVersion) ? "installiert" : ("v" + it.InstalledVersion)) + (it.RemoteChecked && string.IsNullOrEmpty(it.RemoteError) ? ("  →  Remote: " + it.RemoteVersion) : ""))
-                        : ("Noch nicht installiert" + (it.RemoteChecked && string.IsNullOrEmpty(it.RemoteError) ? ("  •  Remote: " + it.RemoteVersion) : ""));
+                        ? ("Lokal:  " + FormatInstalledVersionDisplay(it) + (it.RemoteChecked ? ("\nRemote: " + FormatRemoteVersionDisplay(it)) : ""))
+                        : ("Noch nicht installiert" + (it.RemoteChecked ? ("\nRemote: " + FormatRemoteVersionDisplay(it)) : ""));
                     root.Children.Add(new TextBlock
                     {
                         Text = verLine,
                         Foreground = brush(196, 155, 255),
                         FontFamily = new FontFamily("Consolas"),
-                        FontSize = 11,
+                        FontSize = 10.5,
+                        TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(0, 0, 0, 10)
                     });
 
@@ -3237,19 +3289,22 @@ public class CPHInline
                         if (!string.IsNullOrEmpty(self.RemoteError))
                         {
                             styleUpdateBanner("unknown");
+                            txtUpdBannerVer.Text = FormatInstalledVersionDisplay(self) + " (" + chan.ToUpperInvariant() + ")";
                             txtUpdBannerRemote.Text = "Remote-Version: nicht erreichbar";
                             txtUpdResult.Text = "Hinweis: " + self.RemoteError;
                         }
                         else if (self.UpdateAvailable)
                         {
                             styleUpdateBanner("outdated");
-                            txtUpdBannerRemote.Text = "Remote-Version: " + self.RemoteVersion;
+                            txtUpdBannerVer.Text = FormatInstalledVersionDisplay(self) + " (" + chan.ToUpperInvariant() + ")";
+                            txtUpdBannerRemote.Text = "Remote-Version: " + FormatRemoteVersionDisplay(self);
                             txtUpdResult.Text = "Update verfügbar! Klicke auf 'Update herunterladen'.";
                         }
                         else
                         {
                             styleUpdateBanner("ok");
-                            txtUpdBannerRemote.Text = "Remote-Version: " + self.RemoteVersion;
+                            txtUpdBannerVer.Text = FormatInstalledVersionDisplay(self) + " (" + chan.ToUpperInvariant() + ")";
+                            txtUpdBannerRemote.Text = "Remote-Version: " + FormatRemoteVersionDisplay(self);
                             txtUpdResult.Text = "Plugin Center ist auf dem neuesten Stand.";
                         }
                     }));
