@@ -977,6 +977,21 @@ public class CPHInline
             bool hasMf = TryLoadPluginManifest(cleanOwner, rName, defaultChannel, repoToken, allowRemote: true, forceRemote: true, out entry);
             if (!hasMf || entry == null)
             {
+                // Skip non-plugin sbot_* repos (e.g. sbot_skills, sbot_forum_posts) that have neither plugin.catalog.json nor import.sb
+                bool hasImportSb = false;
+                string[] checkBranches = new string[] { "main", "dev" };
+                for (int bi = 0; bi < checkBranches.Length; bi++)
+                {
+                    try
+                    {
+                        string sbUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, cleanOwner, rName, checkBranches[bi], "import.sb");
+                        byte[] probe = HttpGetBytesStrict(sbUrl, 256, 3000, repoToken);
+                        if (probe != null && probe.Length > 0) { hasImportSb = true; break; }
+                    }
+                    catch { }
+                }
+                if (!hasImportSb) continue;
+
                 entry = new PluginCatalogEntry
                 {
                     Owner = cleanOwner,
@@ -1593,8 +1608,10 @@ public class CPHInline
                 };
             }
             effectiveEntry.Normalize(owner);
+            string effectiveRepoKey = effectiveEntry.Repo.Trim();
+            if (itemsByRepo.ContainsKey(effectiveRepoKey)) continue;
 
-            bool isKnownPublic = string.Equals(effectiveEntry.GetEffectiveOwner(), GitHubRepoOwner, StringComparison.OrdinalIgnoreCase) && publicRepos.Contains(repo);
+            bool isKnownPublic = string.Equals(effectiveEntry.GetEffectiveOwner(), GitHubRepoOwner, StringComparison.OrdinalIgnoreCase) && publicRepos.Contains(effectiveRepoKey);
             PluginRuntimeItem item = InspectLocalPluginState(effectiveEntry, defInstallChan);
             item.IsInstalled = true;
             item.IsPrivate = !isKnownPublic;
@@ -1603,7 +1620,7 @@ public class CPHInline
             item.TokenSource = tokSrc;
             if (item.IsPrivate) effectiveEntry.Visibility = "private";
 
-            itemsByRepo[repo] = item;
+            itemsByRepo[effectiveRepoKey] = item;
             localPrivateCount++;
         }
 
