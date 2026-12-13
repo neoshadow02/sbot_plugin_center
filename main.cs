@@ -829,28 +829,46 @@ public class CPHInline
         return Path.Combine(GetPluginDataDir(GitHubRepoName), "owner_token_" + cleanOwner + ".txt");
     }
 
+    private static string NormalizeGitHubSourceUrlInput(string rawInput)
+    {
+        string trimmed = (rawInput ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return "";
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            trimmed = "https://" + trimmed.Substring(7);
+        if (trimmed.StartsWith("https://www.github.com/", StringComparison.OrdinalIgnoreCase))
+            trimmed = "https://github.com/" + trimmed.Substring("https://www.github.com/".Length);
+        if (!trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            string clean = trimmed.TrimStart('/');
+            if (clean.StartsWith("www.github.com/", StringComparison.OrdinalIgnoreCase))
+                trimmed = "https://github.com/" + clean.Substring("www.github.com/".Length);
+            else if (clean.StartsWith("github.com/", StringComparison.OrdinalIgnoreCase))
+                trimmed = "https://" + clean;
+            else if (clean.Contains("/"))
+            {
+                int slashIdx = clean.IndexOf('/');
+                string firstSeg = clean.Substring(0, slashIdx);
+                trimmed = firstSeg.Contains(".") ? ("https://" + clean) : ("https://github.com/" + clean);
+            }
+            else if (StrictOwnerRegex.IsMatch(clean))
+                trimmed = "https://github.com/" + clean;
+            else
+                trimmed = "https://" + clean;
+        }
+        return trimmed;
+    }
+
     private static bool TryParseGitHubSourceUrl(string rawInput, out string owner, out string repo, out bool isOwnerOnly, out string error)
     {
         owner = "";
         repo = "";
         isOwnerOnly = false;
         error = "";
-        string trimmed = (rawInput ?? "").Trim();
+        string trimmed = NormalizeGitHubSourceUrlInput(rawInput);
         if (string.IsNullOrEmpty(trimmed))
         {
             error = "Bitte einen GitHub-Link (Repo oder Owner) eingeben, z. B. https://github.com/owner/sbot_plugin oder https://github.com/owner";
             return false;
-        }
-
-        // Allow shorthand "owner/repo" or "owner"
-        if (!trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-            !trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            string cleanShort = trimmed.Trim('/');
-            if (cleanShort.Contains("/"))
-                trimmed = "https://github.com/" + cleanShort;
-            else if (StrictOwnerRegex.IsMatch(cleanShort))
-                trimmed = "https://github.com/" + cleanShort;
         }
 
         Match repoMatch = StrictGitHubUrlRegex.Match(trimmed);
@@ -4214,7 +4232,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
                   <TextBlock Text=""Kanal:"" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" Margin=""0,0,5,0""/>
                   <ComboBox x:Name=""CmbDefaultInstallChan"" Width=""86"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,8,0""/>
-                  <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Auto-Close"" ToolTip=""Fenster nach Kopieren des .sb-Pakets schließen"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
+                  <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Auto-Close (Self)"" ToolTip=""Schließt das Fenster automatisch beim Selbst-Update von Plugin Center (bei anderen Plugins bleibt das Fenster offen)"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
                   <Button x:Name=""BtnRefreshCatalog"" Content=""🔄 Prüfen"" ToolTip=""Katalog &amp; Updates prüfen"" Style=""{StaticResource PrimaryButton}"" Padding=""10,6""/>
                 </StackPanel>
                 <WrapPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
@@ -5046,15 +5064,18 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                             ? "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Import' klicken\n3. Core-Action öffnen → 'Find Refs' → 'Save and Compile'"
                             : "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Overwrite Existing' aktivieren → 'Import'\n3. Core-Action öffnen → 'Save and Compile'";
 
+                        bool isSelfPkg = string.Equals(entry.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase);
                         string msg = (copied ? "✅ " + res.FileName + " wurde verifiziert (SHA-256) und in die Zwischenablage kopiert!\n\n" : "✅ " + res.FileName + " wurde gespeichert!\n\n")
                             + "Plugin: " + entry.Name + " (" + res.DisplayVersion + " • " + res.Channel.ToUpperInvariant() + ")\n"
                             + "Datei: " + FormatChatSafePath(res.FilePath) + "\n\n"
-                            + stepHint;
+                            + stepHint
+                            + (isSelfPkg ? "\n\nℹ️ Da sich Plugin Center selbst aktualisiert, wird dieses Fenster danach automatisch geschlossen." : "");
 
                         txtStatus.Text = "✅ " + entry.Name + " (" + res.DisplayVersion + ") bereit zum Import in Streamer.bot.";
                         MessageBox.Show(win, msg, entry.Name + " — Bereit zum Import", MessageBoxButton.OK, MessageBoxImage.Information);
 
-                        if (working.AutoCloseOnImportCopy)
+                        // Only close the window on Self-Update (other plugins can be installed/updated while keeping Plugin Center open)
+                        if (isSelfPkg)
                         {
                             SaveSettingsWithBackup(working, false);
                             win.Close();
@@ -5116,7 +5137,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         + "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Import'\n3. Core-Action öffnen → 'Save and Compile'";
                     txtStatus.Text = "♻️ " + item.Entry.Name + " aus lokalem Cache bereit zum Import.";
                     MessageBox.Show(win, msg, item.Entry.Name + " — Lokale Reinstallation", MessageBoxButton.OK, MessageBoxImage.Information);
-                    if (working.AutoCloseOnImportCopy)
+                    if (string.Equals(item.Entry.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
                     {
                         SaveSettingsWithBackup(working, false);
                         win.Close();
@@ -5794,7 +5815,13 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             Action<bool> addRepoFromLinkAsync = delegate(bool installImmediately)
             {
                 if (isCatalogBusy) return;
-                string rawUrl = (txtAddRepoUrl.Text ?? "").Trim();
+                string normalizedUrl = NormalizeGitHubSourceUrlInput(txtAddRepoUrl.Text);
+                if (!string.IsNullOrEmpty(normalizedUrl) && !string.Equals(txtAddRepoUrl.Text, normalizedUrl, StringComparison.Ordinal))
+                {
+                    txtAddRepoUrl.Text = normalizedUrl;
+                    txtAddRepoUrl.CaretIndex = normalizedUrl.Length;
+                }
+                string rawUrl = normalizedUrl;
                 string optTok = (pwdAddRepoToken.Password ?? "").Trim();
                 string defChan = working.DefaultInstallChannel;
                 bool isOwnerLink = TryParseGitHubSourceUrl(rawUrl, out string parsedOwner, out _, out bool ownerOnly, out _) && ownerOnly;
@@ -5838,6 +5865,28 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             cmbOwnerFilter.SelectionChanged += delegate { if (!isBindingUi) renderPluginCards(); };
             btnAddRepo.Click += delegate { addRepoFromLinkAsync(false); };
             btnAddAndInstallRepo.Click += delegate { addRepoFromLinkAsync(true); };
+            txtAddRepoUrl.LostFocus += delegate
+            {
+                string norm = NormalizeGitHubSourceUrlInput(txtAddRepoUrl.Text);
+                if (!string.IsNullOrEmpty(norm) && !string.Equals(txtAddRepoUrl.Text, norm, StringComparison.Ordinal))
+                    txtAddRepoUrl.Text = norm;
+            };
+            txtAddRepoUrl.KeyDown += delegate(object sObj, System.Windows.Input.KeyEventArgs eKey)
+            {
+                if (eKey.Key == System.Windows.Input.Key.Enter || eKey.Key == System.Windows.Input.Key.Return)
+                {
+                    eKey.Handled = true;
+                    addRepoFromLinkAsync(false);
+                }
+            };
+            pwdAddRepoToken.KeyDown += delegate(object sObj, System.Windows.Input.KeyEventArgs eKey)
+            {
+                if (eKey.Key == System.Windows.Input.Key.Enter || eKey.Key == System.Windows.Input.Key.Return)
+                {
+                    eKey.Handled = true;
+                    addRepoFromLinkAsync(false);
+                }
+            };
             cmbDefaultInstallChan.SelectionChanged += delegate
             {
                 if (isBindingUi) return;
