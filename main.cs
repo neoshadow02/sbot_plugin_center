@@ -5096,7 +5096,31 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         {
                             SaveSettingsWithBackup(working, false);
                             win.Close();
+                            return;
                         }
+
+                        // Immediately refresh the updated plugin in the overview & details panel
+                        for (int ci = 0; ci < catalogItems.Count; ci++)
+                        {
+                            PluginRuntimeItem existing = catalogItems[ci];
+                            if (existing != null && existing.Entry != null &&
+                                string.Equals(existing.Entry.Repo, entry.Repo, StringComparison.OrdinalIgnoreCase))
+                            {
+                                PluginRuntimeItem refreshed = InspectLocalPluginState(existing.Entry, existing.ActiveChannel);
+                                existing.IsInstalled = refreshed.IsInstalled || fullImport;
+                                existing.HasSettingsFile = refreshed.HasSettingsFile;
+                                existing.InstalledVersion = !string.IsNullOrWhiteSpace(refreshed.InstalledVersion) ? refreshed.InstalledVersion : existing.InstalledVersion;
+                                existing.InstalledDevSha = !string.IsNullOrWhiteSpace(refreshed.InstalledDevSha) ? refreshed.InstalledDevSha : existing.InstalledDevSha;
+                                existing.HasLocalImportCache = refreshed.HasLocalImportCache;
+                                existing.LocalImportSbPath = refreshed.LocalImportSbPath;
+                                existing.UpdateAvailable = false;
+                                if (selectedDetailItem == existing && bindDetailPanel != null)
+                                    bindDetailPanel(existing);
+                                break;
+                            }
+                        }
+                        if (renderPluginCards != null) renderPluginCards();
+                        refreshCatalogAsync(false);
                     }));
                 });
             };
@@ -5158,7 +5182,13 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     {
                         SaveSettingsWithBackup(working, false);
                         win.Close();
+                        return;
                     }
+                    item.IsInstalled = true;
+                    item.UpdateAvailable = false;
+                    if (selectedDetailItem == item && bindDetailPanel != null) bindDetailPanel(item);
+                    if (renderPluginCards != null) renderPluginCards();
+                    refreshCatalogAsync(false);
                 }
                 catch (Exception ex)
                 {
