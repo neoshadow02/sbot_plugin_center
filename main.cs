@@ -76,16 +76,17 @@ public class CPHInline
     private const int MaxChatMessageLength = 490;
 
     // Global variable keys
-    private const string VarLanguage = "PLUGINCENTER_language";
-    private const string VarScriptVersion = "PLUGINCENTER_script_version";
-    private const string VarUpdateChannel = "PLUGINCENTER_update_channel";
-    private const string VarInstalledDevSha = "PLUGINCENTER_installed_dev_sha";
-    private const string VarLatestDevSha = "PLUGINCENTER_latest_dev_sha";
-    private const string VarLatestVersion = "PLUGINCENTER_latest_version";
-    private const string VarUpdateAvailable = "PLUGINCENTER_update_available";
-    private const string VarLastUpdateCheckIso = "PLUGINCENTER_last_update_check_iso";
-    private const string VarLastManualUpdateIso = "PLUGINCENTER_last_manual_update_iso";
-    private const string VarDefaultInstallChannel = "PLUGINCENTER_default_install_channel";
+    private const string GlobalPrefix = "sbot_plugin_center_";
+    private const string VarLanguage = GlobalPrefix + "language";
+    private const string VarScriptVersion = GlobalPrefix + "script_version";
+    private const string VarUpdateChannel = GlobalPrefix + "update_channel";
+    private const string VarInstalledDevSha = GlobalPrefix + "installed_dev_sha";
+    private const string VarLatestDevSha = GlobalPrefix + "latest_dev_sha";
+    private const string VarLatestVersion = GlobalPrefix + "latest_version";
+    private const string VarUpdateAvailable = GlobalPrefix + "update_available";
+    private const string VarLastUpdateCheckIso = GlobalPrefix + "last_update_check_iso";
+    private const string VarLastManualUpdateIso = GlobalPrefix + "last_manual_update_iso";
+    private const string VarDefaultInstallChannel = GlobalPrefix + "default_install_channel";
 
     private static readonly object StateLock = new object();
     private static readonly object SettingsLock = new object();
@@ -625,17 +626,17 @@ public class CPHInline
     {
         return new List<PluginCatalogEntry>
         {
-            new PluginCatalogEntry { Repo = "sbot_plugin_center", Name = "Plugin Center", Icon = "🧩", Category = "System & Management", Description = "Zentraler Plugin-Manager & Installer für alle öffentlichen sbot_*-Plugins inkl. Update-Prüfung und Stable/Dev-Switch.", OpenGuiAction = "[Plugin Center] - Settings GUI - Open GUI", ScriptVersionVar = "PLUGINCENTER_script_version", UpdateChannelVar = "PLUGINCENTER_update_channel", InstalledDevShaVar = "PLUGINCENTER_installed_dev_sha", LanguageVar = "PLUGINCENTER_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "system", "installer", "updater" } },
-            new PluginCatalogEntry { Repo = "sbot_rewardmenu", Name = "Reward Menu Controller", Icon = "🎛️", Category = "Twitch Rewards", Description = "Verschachtelbare Kanalpunkte-Submenüs, Live-Simulator und ID-erhaltendes Umbenennen (01_ / Zero-Width).", OpenGuiAction = "[Reward Menu] - Settings GUI - Open GUI", ScriptVersionVar = "REWARDMENU_script_version", UpdateChannelVar = "REWARDMENU_update_channel", InstalledDevShaVar = "REWARDMENU_installed_dev_sha", LanguageVar = "REWARDMENU_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "twitch", "rewards", "menu" } },
-            new PluginCatalogEntry { Repo = "sbot_overlay_zelda", Name = "Zelda Overlay Suite", Icon = "🛡️", Category = "Overlays & Visuals", Description = "Interaktives Zelda-Overlay (Ocarina, Wind Waker, HUD, Startscreen, Credits, Subathon & Giveaway-Widget).", OpenGuiAction = "[Zelda Overlay] - Settings GUI - Open GUI", ScriptVersionVar = "OVERLAY_script_version", UpdateChannelVar = "OVERLAY_update_channel", InstalledDevShaVar = "OVERLAY_installed_dev_sha", LanguageVar = "OVERLAY_overlayLanguage", HasOverlay = true, MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "overlay", "zelda", "hud" } },
-            new PluginCatalogEntry { Repo = "sbot_subathon", Name = "Subathon Timer", Icon = "⏱️", Category = "Stream Events", Description = "Flexibler Subathon-Countdown-Timer mit Event-Zeitgutschrift/-abzug, Caps, Pause und Settings-GUI.", OpenGuiAction = "[Subathon] - Settings GUI - Open GUI", ScriptVersionVar = "SUBATHON_script_version", UpdateChannelVar = "SUBATHON_update_channel", InstalledDevShaVar = "SUBATHON_installed_dev_sha", LanguageVar = "SUBATHON_subathonLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "subathon", "timer", "events" } },
-            new PluginCatalogEntry { Repo = "sbot_giveaway", Name = "Giveaway Manager", Icon = "🎁", Category = "Community & Games", Description = "Komplettes Giveaway-System mit Ticket-Multiplikatoren, Sub-Bonus, Ausschlusslisten und Auslosung.", OpenGuiAction = "[Giveaway] - Settings GUI - Open GUI", ScriptVersionVar = "GIVEAWAY_script_version", UpdateChannelVar = "GIVEAWAY_giveawayUpdateChannel", InstalledDevShaVar = "GIVEAWAY_installed_dev_sha", LanguageVar = "GIVEAWAY_giveawayLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "giveaway", "raffle" } },
-            new PluginCatalogEntry { Repo = "sbot_bankheist", Name = "Bankheist Minigame", Icon = "💰", Category = "Community & Games", Description = "Interaktives Chat-Minigame (Banküberfall) mit Gruppen-Chancen, Cooldowns und Rängen.", OpenGuiAction = "[Bankheist] - Settings GUI - Open GUI", ScriptVersionVar = "heist_script_version", UpdateChannelVar = "heist_update_channel", InstalledDevShaVar = "heist_installed_dev_sha", LanguageVar = "heistLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "minigame", "chat" } },
-            new PluginCatalogEntry { Repo = "sbot_multirank", Name = "MultiRank & Punkte-System", Icon = "🏆", Category = "Community & Games", Description = "Mehrere unabhängige Rang- und Punktesysteme mit Leaderboards und MixItUp-Migration.", OpenGuiAction = "[Multirank] - Settings GUI - Open GUI", ScriptVersionVar = "MULTIRANK_script_version", UpdateChannelVar = "MULTIRANK_updateChannel", InstalledDevShaVar = "MULTIRANK_installed_dev_sha", LanguageVar = "MULTIRANK_multirankLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ranks", "points", "leaderboard" } },
-            new PluginCatalogEntry { Repo = "sbot_ai_chat", Name = "AI Chat Assistant", Icon = "🤖", Category = "Chat & Automation", Description = "KI-gestützter Chat-Assistent mit Persönlichkeiten, Cooldowns, Filtern und sicherer API-Key-Verwaltung.", OpenGuiAction = "[AI Chat] - Settings GUI - Open GUI", ScriptVersionVar = "AICHAT_script_version", UpdateChannelVar = "AICHAT_aiChatUpdateChannel", InstalledDevShaVar = "AICHAT_installed_dev_sha", LanguageVar = "AICHAT_aiChatLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ai", "chat" } },
-            new PluginCatalogEntry { Repo = "sbot_counter", Name = "Universal Counter", Icon = "🔢", Category = "Utilities", Description = "Beliebig viele benutzerdefinierte Stream-Zähler (Tode, Siege, Wins) inkl. OBS-Textdatei-Export.", OpenGuiAction = "[Counter] - Settings GUI - Open GUI", ScriptVersionVar = "SBOT_COUNTER_script_version", UpdateChannelVar = "SBOT_COUNTER_counterUpdateChannel", InstalledDevShaVar = "SBOT_COUNTER_installed_dev_sha", LanguageVar = "SBOT_COUNTER_counterLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "counter", "obs" } },
-            new PluginCatalogEntry { Repo = "sbot_stringreplace", Name = "String Replace & Filter", Icon = "✂️", Category = "Utilities", Description = "Regelbasierte Textersetzung und Wörterbuch-Filter für TTS, Overlays und Chat-Nachrichten.", OpenGuiAction = "[String Replace] - Settings GUI - Open GUI", ScriptVersionVar = "STRREPLACE_script_version", UpdateChannelVar = "STRREPLACE_strReplaceUpdateChannel", InstalledDevShaVar = "STRREPLACE_installed_dev_sha", LanguageVar = "STRREPLACE_strReplaceLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "filter", "tts" } },
-            new PluginCatalogEntry { Repo = "sbot_excel_key_manager", Name = "Excel Key Manager", Icon = "🔑", Category = "Utilities", Description = "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper.", OpenGuiAction = "[Excel Key Manager] - Settings GUI - Open GUI", ScriptVersionVar = "SBOT_EXCEL_script_version", UpdateChannelVar = "SBOT_EXCEL_excelUpdateChannel", InstalledDevShaVar = "SBOT_EXCEL_installed_dev_sha", LanguageVar = "SBOT_EXCEL_excelLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "keys", "excel", "whisper" } }
+            new PluginCatalogEntry { Repo = "sbot_plugin_center", Name = "Plugin Center", Icon = "🧩", Category = "System & Management", Description = "Zentraler Plugin-Manager & Installer für alle öffentlichen sbot_*-Plugins inkl. Update-Prüfung und Stable/Dev-Switch.", OpenGuiAction = "[Plugin Center] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_plugin_center_script_version", UpdateChannelVar = "sbot_plugin_center_update_channel", InstalledDevShaVar = "sbot_plugin_center_installed_dev_sha", LanguageVar = "sbot_plugin_center_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "system", "installer", "updater" } },
+            new PluginCatalogEntry { Repo = "sbot_rewardmenu", Name = "Reward Menu Controller", Icon = "🎛️", Category = "Twitch Rewards", Description = "Verschachtelbare Kanalpunkte-Submenüs, Live-Simulator und ID-erhaltendes Umbenennen (01_ / Zero-Width).", OpenGuiAction = "[Reward Menu] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_rewardmenu_script_version", UpdateChannelVar = "sbot_rewardmenu_update_channel", InstalledDevShaVar = "sbot_rewardmenu_installed_dev_sha", LanguageVar = "sbot_rewardmenu_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "twitch", "rewards", "menu" } },
+            new PluginCatalogEntry { Repo = "sbot_overlay_zelda", Name = "Zelda Overlay Suite", Icon = "🛡️", Category = "Overlays & Visuals", Description = "Interaktives Zelda-Overlay (Ocarina, Wind Waker, HUD, Startscreen, Credits, Subathon & Giveaway-Widget).", OpenGuiAction = "[Zelda Overlay] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_overlay_zelda_script_version", UpdateChannelVar = "sbot_overlay_zelda_update_channel", InstalledDevShaVar = "sbot_overlay_zelda_installed_dev_sha", LanguageVar = "sbot_overlay_zelda_overlayLanguage", HasOverlay = true, MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "overlay", "zelda", "hud" } },
+            new PluginCatalogEntry { Repo = "sbot_subathon", Name = "Subathon Timer", Icon = "⏱️", Category = "Stream Events", Description = "Flexibler Subathon-Countdown-Timer mit Event-Zeitgutschrift/-abzug, Caps, Pause und Settings-GUI.", OpenGuiAction = "[Subathon] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_subathon_script_version", UpdateChannelVar = "sbot_subathon_update_channel", InstalledDevShaVar = "sbot_subathon_installed_dev_sha", LanguageVar = "sbot_subathon_subathonLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "subathon", "timer", "events" } },
+            new PluginCatalogEntry { Repo = "sbot_giveaway", Name = "Giveaway Manager", Icon = "🎁", Category = "Community & Games", Description = "Komplettes Giveaway-System mit Ticket-Multiplikatoren, Sub-Bonus, Ausschlusslisten und Auslosung.", OpenGuiAction = "[Giveaway] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_giveaway_script_version", UpdateChannelVar = "sbot_giveaway_giveawayUpdateChannel", InstalledDevShaVar = "sbot_giveaway_installed_dev_sha", LanguageVar = "sbot_giveaway_giveawayLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "giveaway", "raffle" } },
+            new PluginCatalogEntry { Repo = "sbot_bankheist", Name = "Bankheist Minigame", Icon = "💰", Category = "Community & Games", Description = "Interaktives Chat-Minigame (Banküberfall) mit Gruppen-Chancen, Cooldowns und Rängen.", OpenGuiAction = "[Bankheist] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_bankheist_script_version", UpdateChannelVar = "sbot_bankheist_update_channel", InstalledDevShaVar = "sbot_bankheist_installed_dev_sha", LanguageVar = "sbot_bankheist_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "minigame", "chat" } },
+            new PluginCatalogEntry { Repo = "sbot_multirank", Name = "MultiRank & Punkte-System", Icon = "🏆", Category = "Community & Games", Description = "Mehrere unabhängige Rang- und Punktesysteme mit Leaderboards und MixItUp-Migration.", OpenGuiAction = "[Multirank] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_multirank_script_version", UpdateChannelVar = "sbot_multirank_updateChannel", InstalledDevShaVar = "sbot_multirank_installed_dev_sha", LanguageVar = "sbot_multirank_multirankLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ranks", "points", "leaderboard" } },
+            new PluginCatalogEntry { Repo = "sbot_ai_chat", Name = "AI Chat Assistant", Icon = "🤖", Category = "Chat & Automation", Description = "KI-gestützter Chat-Assistent mit Persönlichkeiten, Cooldowns, Filtern und sicherer API-Key-Verwaltung.", OpenGuiAction = "[AI Chat] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_ai_chat_script_version", UpdateChannelVar = "sbot_ai_chat_aiChatUpdateChannel", InstalledDevShaVar = "sbot_ai_chat_installed_dev_sha", LanguageVar = "sbot_ai_chat_aiChatLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ai", "chat" } },
+            new PluginCatalogEntry { Repo = "sbot_counter", Name = "Universal Counter", Icon = "🔢", Category = "Utilities", Description = "Beliebig viele benutzerdefinierte Stream-Zähler (Tode, Siege, Wins) inkl. OBS-Textdatei-Export.", OpenGuiAction = "[Counter] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_counter_script_version", UpdateChannelVar = "sbot_counter_counterUpdateChannel", InstalledDevShaVar = "sbot_counter_installed_dev_sha", LanguageVar = "sbot_counter_counterLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "counter", "obs" } },
+            new PluginCatalogEntry { Repo = "sbot_stringreplace", Name = "String Replace & Filter", Icon = "✂️", Category = "Utilities", Description = "Regelbasierte Textersetzung und Wörterbuch-Filter für TTS, Overlays und Chat-Nachrichten.", OpenGuiAction = "[String Replace] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_stringreplace_script_version", UpdateChannelVar = "sbot_stringreplace_strReplaceUpdateChannel", InstalledDevShaVar = "sbot_stringreplace_installed_dev_sha", LanguageVar = "sbot_stringreplace_strReplaceLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "filter", "tts" } },
+            new PluginCatalogEntry { Repo = "sbot_excel_key_manager", Name = "Excel Key Manager", Icon = "🔑", Category = "Utilities", Description = "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper.", OpenGuiAction = "[Excel Key Manager] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_excel_key_manager_script_version", UpdateChannelVar = "sbot_excel_key_manager_excelUpdateChannel", InstalledDevShaVar = "sbot_excel_key_manager_installed_dev_sha", LanguageVar = "sbot_excel_key_manager_excelLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "keys", "excel", "whisper" } }
         };
     }
 
@@ -1792,12 +1793,12 @@ public class CPHInline
         }
         catch { }
 
-        // 2. Check Streamer.bot Global Variables
+        // 2. Check Streamer.bot Global Variables (unified sbot_<plugin>_* first, legacy fallback for older installations)
         try
         {
             if (!string.IsNullOrWhiteSpace(entry.ScriptVersionVar))
             {
-                string gv = GetGlobalStringRaw(entry.ScriptVersionVar);
+                string gv = GetGlobalStringWithLegacyFallback(repo, entry.ScriptVersionVar);
                 if (!string.IsNullOrWhiteSpace(gv))
                 {
                     item.InstalledVersion = gv.Trim();
@@ -1806,13 +1807,13 @@ public class CPHInline
             }
             if (!string.IsNullOrWhiteSpace(entry.UpdateChannelVar))
             {
-                string gc = GetGlobalStringRaw(entry.UpdateChannelVar);
+                string gc = GetGlobalStringWithLegacyFallback(repo, entry.UpdateChannelVar);
                 if (!string.IsNullOrWhiteSpace(gc))
                     item.ActiveChannel = NormalizeChannel(gc);
             }
             if (!string.IsNullOrWhiteSpace(entry.InstalledDevShaVar))
             {
-                string gsha = GetGlobalStringRaw(entry.InstalledDevShaVar);
+                string gsha = GetGlobalStringWithLegacyFallback(repo, entry.InstalledDevShaVar);
                 if (!string.IsNullOrWhiteSpace(gsha))
                     item.InstalledDevSha = gsha.Trim();
             }
@@ -1916,23 +1917,93 @@ public class CPHInline
         return result;
     }
 
+    private string GetGlobalStringWithLegacyFallback(string repo, string varName)
+    {
+        if (string.IsNullOrWhiteSpace(varName)) return "";
+        string val = GetGlobalStringRaw(varName);
+        if (!string.IsNullOrWhiteSpace(val)) return val;
+
+        // Fallback to legacy key if plugin hasn't been updated to sbot_<plugin>_* yet
+        if (string.Equals(varName, "sbot_bankheist_language", StringComparison.OrdinalIgnoreCase))
+            return GetGlobalStringRaw("heistLanguage");
+
+        List<Tuple<string, string, string>> rules = GetLegacyGlobalVarPrefixRules();
+        for (int i = 0; i < rules.Count; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(repo) && !string.Equals(rules[i].Item1, repo, StringComparison.OrdinalIgnoreCase))
+                continue;
+            string legacyPrefix = rules[i].Item2;
+            string newPrefix = rules[i].Item3;
+            if (varName.StartsWith(newPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string legacyKey = legacyPrefix + varName.Substring(newPrefix.Length);
+                if (!string.Equals(legacyKey, varName, StringComparison.Ordinal))
+                {
+                    string legacyVal = GetGlobalStringRaw(legacyKey);
+                    if (!string.IsNullOrWhiteSpace(legacyVal)) return legacyVal;
+                }
+            }
+        }
+        return "";
+    }
+
     private List<LegacyVarMigrationItem> ScanLegacyGlobalVariables()
     {
         var items = new List<LegacyVarMigrationItem>();
         List<Tuple<string, object>> allVars = ReadAllGlobalVariablesSafe(true);
         if (allVars.Count == 0) return items;
 
-        var existingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < allVars.Count; i++) existingKeys.Add(allVars[i].Item1);
+        var existingKeysExact = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < allVars.Count; i++) existingKeysExact.Add(allVars[i].Item1);
 
         List<Tuple<string, string, string>> rules = GetLegacyGlobalVarPrefixRules();
+        var zeldaHudLegacyKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "bitsCount", "bitsLast", "magicBarValue", "magicBarMaxValue", "magicBarText",
+            "naviTrigger", "subCount", "subMaxCount", "subMaxHeartColumns", "subMaxHeartRows"
+        };
+
         for (int i = 0; i < allVars.Count; i++)
         {
             string key = allVars[i].Item1;
             object val = allVars[i].Item2;
             if (IsProtectedCurrencyOrPointsVar(key)) continue;
 
-            // Special legacy key without underscore: heistLanguage -> sbot_bankheist_language
+            // 0. Repair corrupted repeated 'sbot_excel_key_manager_key_manager_...' keys
+            if (key.StartsWith("sbot_excel_key_manager_key_manager_", StringComparison.OrdinalIgnoreCase))
+            {
+                string rest = key.Substring("sbot_excel_key_manager_".Length);
+                while (rest.StartsWith("key_manager_", StringComparison.OrdinalIgnoreCase))
+                    rest = rest.Substring("key_manager_".Length);
+                if (!string.IsNullOrWhiteSpace(rest))
+                {
+                    string repairedKey = "sbot_excel_key_manager_" + rest;
+                    items.Add(new LegacyVarMigrationItem
+                    {
+                        Repo = "sbot_excel_key_manager",
+                        OldKey = key,
+                        NewKey = repairedKey,
+                        Value = val,
+                        TargetAlreadyExists = existingKeysExact.Contains(repairedKey)
+                    });
+                    continue;
+                }
+            }
+
+            // 1. Skip keys that already have an exact unified sbot_<plugin>_ prefix
+            // (prevents shorter legacy prefixes like SBOT_EXCEL_ from matching sbot_excel_key_manager_*)
+            bool alreadyUnified = false;
+            for (int ri = 0; ri < rules.Count; ri++)
+            {
+                if (key.StartsWith(rules[ri].Item3, StringComparison.Ordinal))
+                {
+                    alreadyUnified = true;
+                    break;
+                }
+            }
+            if (alreadyUnified) continue;
+
+            // 2. Special legacy keys without standard prefix
             if (string.Equals(key, "heistLanguage", StringComparison.OrdinalIgnoreCase))
             {
                 string nk = "sbot_bankheist_language";
@@ -1942,11 +2013,72 @@ public class CPHInline
                     OldKey = key,
                     NewKey = nk,
                     Value = val,
-                    TargetAlreadyExists = existingKeys.Contains(nk)
+                    TargetAlreadyExists = existingKeysExact.Contains(nk)
+                });
+                continue;
+            }
+            if (string.Equals(key, "heistWordPoints", StringComparison.OrdinalIgnoreCase))
+            {
+                string nk = "sbot_bankheist_word_points";
+                items.Add(new LegacyVarMigrationItem
+                {
+                    Repo = "sbot_bankheist",
+                    OldKey = key,
+                    NewKey = nk,
+                    Value = val,
+                    TargetAlreadyExists = existingKeysExact.Contains(nk)
+                });
+                continue;
+            }
+            if (key.StartsWith("PENDING_DELETE_", StringComparison.OrdinalIgnoreCase))
+            {
+                string suffix = key.Substring("PENDING_DELETE_".Length);
+                if (!string.IsNullOrWhiteSpace(suffix))
+                {
+                    string nk = "sbot_counter_pending_delete_" + suffix;
+                    items.Add(new LegacyVarMigrationItem
+                    {
+                        Repo = "sbot_counter",
+                        OldKey = key,
+                        NewKey = nk,
+                        Value = val,
+                        TargetAlreadyExists = existingKeysExact.Contains(nk)
+                    });
+                }
+                continue;
+            }
+            if (key.StartsWith("leaderboard_", StringComparison.OrdinalIgnoreCase))
+            {
+                string suffix = key.Substring("leaderboard_".Length);
+                if (!string.IsNullOrWhiteSpace(suffix))
+                {
+                    string nk = "sbot_multirank_leaderboard_" + suffix;
+                    items.Add(new LegacyVarMigrationItem
+                    {
+                        Repo = "sbot_multirank",
+                        OldKey = key,
+                        NewKey = nk,
+                        Value = val,
+                        TargetAlreadyExists = existingKeysExact.Contains(nk)
+                    });
+                }
+                continue;
+            }
+            if (zeldaHudLegacyKeys.Contains(key))
+            {
+                string nk = "sbot_overlay_zelda_" + key;
+                items.Add(new LegacyVarMigrationItem
+                {
+                    Repo = "sbot_overlay_zelda",
+                    OldKey = key,
+                    NewKey = nk,
+                    Value = val,
+                    TargetAlreadyExists = existingKeysExact.Contains(nk)
                 });
                 continue;
             }
 
+            // 3. Standard legacy prefix rules (case-sensitive output check so SBOT_COUNTER_* -> sbot_counter_* migrates)
             for (int ri = 0; ri < rules.Count; ri++)
             {
                 string legacyPrefix = rules[ri].Item2;
@@ -1956,7 +2088,7 @@ public class CPHInline
                     string suffix = key.Substring(legacyPrefix.Length);
                     if (string.IsNullOrWhiteSpace(suffix)) break;
                     string newKey = newPrefix + suffix;
-                    if (!string.Equals(key, newKey, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(key, newKey, StringComparison.Ordinal))
                     {
                         items.Add(new LegacyVarMigrationItem
                         {
@@ -1964,7 +2096,7 @@ public class CPHInline
                             OldKey = key,
                             NewKey = newKey,
                             Value = val,
-                            TargetAlreadyExists = existingKeys.Contains(newKey)
+                            TargetAlreadyExists = existingKeysExact.Contains(newKey)
                         });
                     }
                     break;
@@ -2000,6 +2132,20 @@ public class CPHInline
             {
                 LegacyVarMigrationItem it = items[i];
                 if (IsProtectedCurrencyOrPointsVar(it.OldKey) || IsProtectedCurrencyOrPointsVar(it.NewKey)) continue;
+
+                bool caseOnlyRename = string.Equals(it.OldKey, it.NewKey, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(it.OldKey, it.NewKey, StringComparison.Ordinal);
+
+                if (caseOnlyRename)
+                {
+                    if (removeOldKeys)
+                    {
+                        try { CPH.UnsetGlobalVar(it.OldKey, true); removedOld++; } catch { }
+                    }
+                    CPH.SetGlobalVar(it.NewKey, it.Value ?? "", true);
+                    migrated++;
+                    continue;
+                }
 
                 if (!it.TargetAlreadyExists)
                 {

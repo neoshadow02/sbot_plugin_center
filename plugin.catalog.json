@@ -28,10 +28,10 @@
   },
   "openGuiAction": "[Plugin Center] - Settings GUI - Open GUI",
   "vars": {
-    "scriptVersion": "PLUGINCENTER_script_version",
-    "updateChannel": "PLUGINCENTER_update_channel",
-    "installedDevSha": "PLUGINCENTER_installed_dev_sha",
-    "language": "PLUGINCENTER_language"
+    "scriptVersion": "sbot_plugin_center_script_version",
+    "updateChannel": "sbot_plugin_center_update_channel",
+    "installedDevSha": "sbot_plugin_center_installed_dev_sha",
+    "language": "sbot_plugin_center_language"
   },
   "hasOverlay": false,
   "tags": [
