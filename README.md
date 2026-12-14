@@ -6,7 +6,7 @@
 ![Version](https://img.shields.io/badge/Version-v1.3.1-0284c7)
 ![License](https://img.shields.io/badge/License-Apache--2.0-lightgrey)
 
-Zentraler **Plugin-Manager & 1-Klick-Installer** für sämtliche **öffentlichen (`public`)** `neoshadow02/sbot_*`-Plugins in **Streamer.bot v1.0.7+** mit nativer **WPF Dark-Mode GUI**, automatischer Erkennung lokal installierter Plugins, **SHA-256-verifiziertem Download** und direktem **`Stable` ↔ `DEV`-Kanal-Switch**.
+Zentraler **Plugin-Manager & 1-Klick-Installer** für sämtliche **öffentlichen (`public`)** `neoshadow02/sbot_*`-Plugins **sowie beliebige Fremdrepositories** in **Streamer.bot v1.0.7+** mit nativer **WPF Dark-Mode GUI**, automatischer Erkennung lokal installierter Plugins, **SHA-256-verifiziertem Download** und direktem **`Stable` ↔ `DEV`-Kanal-Switch**.
 
 ---
 
@@ -20,6 +20,7 @@ Zentraler **Plugin-Manager & 1-Klick-Installer** für sämtliche **öffentlichen
   5. **5. System & Status** *(1s-Live-Status, Debug-Logging, Ablagepfade & Cache-Reset)*
   6. **6. Changelog** *(asynchroner GitHub-Verlauf für `Dev-Commits` & `Releases`)*
 - **🌐 Strikter Public-Only-Filter (`plugins.json` + GitHub API):** Der zentrale Katalog [`plugins.json`](plugins.json) wird zur Laufzeit gegen `GET /users/neoshadow02/repos?type=public` abgeglichen — **nur öffentlich zugängliche Repositories (`private == false`) werden angezeigt**.
+- **🔗 Fremdrepositories & eigene GitHub-Quellen einbinden:** Es lassen sich nicht nur `neoshadow02`-Plugins verwalten, sondern auch **beliebige Fremdrepositories** hinzufügen. Gib dazu einfach eine GitHub-URL an, die nur den Usernamen enthält (z. B. `https://github.com/<username>`) — das Plugin Center scannt dann automatisch alle öffentlich erreichbaren (`public`) Repositories dieses GitHub-Kontos.
 - **⇄ Leichter `Stable` ↔ `DEV`-Switch:** Jedes installierte Plugin lässt sich per 1 Klick auf `DEV` (oder zurück auf `Stable`) umstellen — aktualisiert atomar die jeweilige `settings.json` inkl. Backup, die Streamer.bot-Global-Variable und lädt auf Wunsch direkt das passende `update.sb`.
 - **🔐 Supply-Chain-Sicherheit:** Jedes heruntergeladene `import.sb` / `update.sb` wird strikt gegen `SHA256SUMS` geprüft und vor dem Kopieren in die Zwischenablage auf gültige `SBAE`-Struktur validiert.
 - **💾 Zentrale JSON-Persistenz & Auto-Backups:** Atomares Speichern unter `plugins\sbot_plugin_center\data\settings.json` inkl. Backup-Rotation (letzte 10 unter `data\backups\`).
