@@ -636,7 +636,8 @@ public class CPHInline
             new PluginCatalogEntry { Repo = "sbot_ai_chat", Name = "AI Chat Assistant", Icon = "🤖", Category = "Chat & Automation", Description = "KI-gestützter Chat-Assistent mit Persönlichkeiten, Cooldowns, Filtern und sicherer API-Key-Verwaltung.", OpenGuiAction = "[AI Chat] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_ai_chat_script_version", UpdateChannelVar = "sbot_ai_chat_aiChatUpdateChannel", InstalledDevShaVar = "sbot_ai_chat_installed_dev_sha", LanguageVar = "sbot_ai_chat_aiChatLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "ai", "chat" } },
             new PluginCatalogEntry { Repo = "sbot_counter", Name = "Universal Counter", Icon = "🔢", Category = "Utilities", Description = "Beliebig viele benutzerdefinierte Stream-Zähler (Tode, Siege, Wins) inkl. OBS-Textdatei-Export.", OpenGuiAction = "[Counter] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_counter_script_version", UpdateChannelVar = "sbot_counter_counterUpdateChannel", InstalledDevShaVar = "sbot_counter_installed_dev_sha", LanguageVar = "sbot_counter_counterLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "counter", "obs" } },
             new PluginCatalogEntry { Repo = "sbot_stringreplace", Name = "String Replace & Filter", Icon = "✂️", Category = "Utilities", Description = "Regelbasierte Textersetzung und Wörterbuch-Filter für TTS, Overlays und Chat-Nachrichten.", OpenGuiAction = "[String Replace] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_stringreplace_script_version", UpdateChannelVar = "sbot_stringreplace_strReplaceUpdateChannel", InstalledDevShaVar = "sbot_stringreplace_installed_dev_sha", LanguageVar = "sbot_stringreplace_strReplaceLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "filter", "tts" } },
-            new PluginCatalogEntry { Repo = "sbot_excel_key_manager", Name = "Excel Key Manager", Icon = "🔑", Category = "Utilities", Description = "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper.", OpenGuiAction = "[Excel Key Manager] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_excel_key_manager_script_version", UpdateChannelVar = "sbot_excel_key_manager_excelUpdateChannel", InstalledDevShaVar = "sbot_excel_key_manager_installed_dev_sha", LanguageVar = "sbot_excel_key_manager_excelLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "keys", "excel", "whisper" } }
+            new PluginCatalogEntry { Repo = "sbot_excel_key_manager", Name = "Excel Key Manager", Icon = "🔑", Category = "Utilities", Description = "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper.", OpenGuiAction = "[Excel Key Manager] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_excel_key_manager_script_version", UpdateChannelVar = "sbot_excel_key_manager_excelUpdateChannel", InstalledDevShaVar = "sbot_excel_key_manager_installed_dev_sha", LanguageVar = "sbot_excel_key_manager_excelLanguage", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "keys", "excel", "whisper" } },
+            new PluginCatalogEntry { Repo = "sbot_music", Name = "Music Controller", Icon = "🎵", Category = "Music & Audio", Description = "Musik-Erkennung, Song-Request-Warteschlange & Player-Steuerung für Spotify, Tidal, YouTube Music, Amazon Music & Windows SMTC.", OpenGuiAction = "[Music Controller] - Settings GUI - Open GUI", ScriptVersionVar = "sbot_music_script_version", UpdateChannelVar = "sbot_music_update_channel", InstalledDevShaVar = "sbot_music_installed_dev_sha", LanguageVar = "sbot_music_language", MinStreamerBotVersion = "1.0.7", Tags = new List<string> { "music", "spotify", "tidal", "youtube-music", "smtc", "queue" } }
         };
     }
 
@@ -1815,7 +1816,7 @@ public class CPHInline
             {
                 string gsha = GetGlobalStringWithLegacyFallback(repo, entry.InstalledDevShaVar);
                 if (!string.IsNullOrWhiteSpace(gsha))
-                    item.InstalledDevSha = gsha.Trim();
+                    item.InstalledDevSha = NormalizeShortSha(gsha);
             }
             if (string.IsNullOrWhiteSpace(item.InstalledDevSha))
             {
@@ -1831,7 +1832,7 @@ public class CPHInline
                         if (wt > latestWrite) { latestWrite = wt; latestDevDir = Path.GetFileName(dirs[di]); }
                     }
                     if (!string.IsNullOrEmpty(latestDevDir) && latestDevDir.Length > 4)
-                        item.InstalledDevSha = latestDevDir.Substring(4);
+                        item.InstalledDevSha = NormalizeShortSha(latestDevDir.Substring(4));
                 }
             }
         }
@@ -3107,10 +3108,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 catch { }
             }
 
-            if (normChan == "dev" && !string.IsNullOrEmpty(checkItem.RemoteSha) && !string.IsNullOrWhiteSpace(entry.InstalledDevShaVar))
-            {
-                try { CPH.SetGlobalVar(entry.InstalledDevShaVar, checkItem.RemoteSha, true); } catch { }
-            }
+            SyncPluginPostDownloadState(entry, checkItem, normChan);
 
             res.Success = true;
             res.FilePath = targetPath;
@@ -3123,6 +3121,74 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             res.ErrorMessage = SanitizeLogText(ex.Message);
             CPH.LogError($"{LogTag} DownloadPluginPackage({owner}/{repo}/{fileName}) failed: {res.ErrorMessage}");
             return res;
+        }
+    }
+
+    private static string NormalizeShortSha(string rawSha)
+    {
+        if (string.IsNullOrWhiteSpace(rawSha)) return "";
+        string s = rawSha.Trim().ToLowerInvariant();
+        if (s.StartsWith("dev-", StringComparison.Ordinal)) s = s.Substring(4).Trim();
+        return s.Length > 7 ? s.Substring(0, 7) : s;
+    }
+
+    private void SyncPluginPostDownloadState(PluginCatalogEntry entry, PluginRuntimeItem checkItem, string normChan)
+    {
+        if (entry == null || string.IsNullOrWhiteSpace(entry.Repo)) return;
+        string repo = entry.Repo.Trim();
+        string prefix = repo.ToLowerInvariant() + "_";
+        string shortSha = NormalizeShortSha(checkItem != null ? checkItem.RemoteSha : "");
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(entry.UpdateChannelVar))
+                CPH.SetGlobalVar(entry.UpdateChannelVar, normChan, true);
+            CPH.SetGlobalVar(prefix + "update_available", "false", true);
+
+            if (normChan == "dev" && !string.IsNullOrEmpty(shortSha))
+            {
+                string devVar = !string.IsNullOrWhiteSpace(entry.InstalledDevShaVar)
+                    ? entry.InstalledDevShaVar
+                    : (prefix + "installed_dev_sha");
+                CPH.SetGlobalVar(devVar, shortSha, true);
+                CPH.SetGlobalVar(prefix + "latest_dev_sha", shortSha, true);
+                CPH.SetGlobalVar(prefix + "last_downloaded_dev_sha", shortSha, true);
+                if (string.Equals(repo, "sbot_multirank", StringComparison.OrdinalIgnoreCase))
+                    CPH.SetGlobalVar(prefix + "last_dev_sha", shortSha, true);
+            }
+            else if (normChan == "stable")
+            {
+                if (!string.IsNullOrWhiteSpace(entry.InstalledDevShaVar))
+                    CPH.SetGlobalVar(entry.InstalledDevShaVar, "", true);
+                string cleanVer = (checkItem != null ? (checkItem.RemoteVersion ?? "") : "").Trim().TrimStart('v', 'V');
+                if (!string.IsNullOrWhiteSpace(cleanVer) && !string.IsNullOrWhiteSpace(entry.ScriptVersionVar))
+                    CPH.SetGlobalVar(entry.ScriptVersionVar, cleanVer, true);
+            }
+
+            // Also sync UpdateChannel in target plugin's data\settings.json (atomic File.Replace) so its GUI matches immediately
+            string settingsPath = Path.Combine(GetPluginDataDir(repo), "settings.json");
+            if (File.Exists(settingsPath))
+            {
+                try
+                {
+                    string rawJson = File.ReadAllText(settingsPath, Encoding.UTF8);
+                    JObject jo = JObject.Parse(rawJson);
+                    if (jo != null && jo["UpdateChannel"] != null)
+                    {
+                        string curChan = (jo["UpdateChannel"].ToString() ?? "").Trim().ToLowerInvariant();
+                        if (!string.Equals(curChan, normChan, StringComparison.OrdinalIgnoreCase))
+                        {
+                            jo["UpdateChannel"] = normChan;
+                            AtomicWriteUtf8(settingsPath, jo.ToString(Formatting.Indented));
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn($"{LogTag} SyncPluginPostDownloadState({repo}) warning: {SanitizeLogText(ex.Message)}");
         }
     }
 
