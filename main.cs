@@ -26,7 +26,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.3.0-dev";
+    private const string ScriptVersion = "1.3.0";
     private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_plugin_center";
