@@ -321,6 +321,18 @@ public class CPHInline
                     LanguageVar = Vars.Language.Trim();
             }
 
+            // Enforce unified sbot_<repo>_* variable names (never allow stale origin/main manifests to inject legacy prefixes like heist_ or OVERLAY_!)
+            if (!string.IsNullOrWhiteSpace(Repo) && Repo.StartsWith("sbot_", StringComparison.OrdinalIgnoreCase))
+            {
+                string canonicalPrefix = Repo.Trim().ToLowerInvariant() + "_";
+                if (string.IsNullOrWhiteSpace(ScriptVersionVar) || !ScriptVersionVar.StartsWith(canonicalPrefix, StringComparison.OrdinalIgnoreCase))
+                    ScriptVersionVar = canonicalPrefix + "script_version";
+                if (string.IsNullOrWhiteSpace(InstalledDevShaVar) || !InstalledDevShaVar.StartsWith(canonicalPrefix, StringComparison.OrdinalIgnoreCase))
+                    InstalledDevShaVar = canonicalPrefix + "installed_dev_sha";
+                if (string.IsNullOrWhiteSpace(UpdateChannelVar) || !UpdateChannelVar.StartsWith(canonicalPrefix, StringComparison.OrdinalIgnoreCase))
+                    UpdateChannelVar = canonicalPrefix + "update_channel";
+            }
+
             if (Tags == null) Tags = new List<string>();
             if (Requires == null) Requires = new PluginRequirements();
             if (Requires.Plugins == null) Requires.Plugins = new List<string>();
@@ -3141,16 +3153,16 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 
         try
         {
-            if (!string.IsNullOrWhiteSpace(entry.UpdateChannelVar))
-                CPH.SetGlobalVar(entry.UpdateChannelVar, normChan, true);
+            string chanVar = (!string.IsNullOrWhiteSpace(entry.UpdateChannelVar) && entry.UpdateChannelVar.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                ? entry.UpdateChannelVar
+                : (prefix + "update_channel");
+            CPH.SetGlobalVar(chanVar, normChan, true);
             CPH.SetGlobalVar(prefix + "update_available", "false", true);
 
             if (normChan == "dev" && !string.IsNullOrEmpty(shortSha))
             {
-                string devVar = !string.IsNullOrWhiteSpace(entry.InstalledDevShaVar)
-                    ? entry.InstalledDevShaVar
-                    : (prefix + "installed_dev_sha");
-                CPH.SetGlobalVar(devVar, shortSha, true);
+                // Always write canonical sbot_<repo>_installed_dev_sha (NEVER legacy heist_ / OVERLAY_ keys!)
+                CPH.SetGlobalVar(prefix + "installed_dev_sha", shortSha, true);
                 CPH.SetGlobalVar(prefix + "latest_dev_sha", shortSha, true);
                 CPH.SetGlobalVar(prefix + "last_downloaded_dev_sha", shortSha, true);
                 if (string.Equals(repo, "sbot_multirank", StringComparison.OrdinalIgnoreCase))
@@ -3158,11 +3170,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             }
             else if (normChan == "stable")
             {
-                if (!string.IsNullOrWhiteSpace(entry.InstalledDevShaVar))
-                    CPH.SetGlobalVar(entry.InstalledDevShaVar, "", true);
+                CPH.SetGlobalVar(prefix + "installed_dev_sha", "", true);
                 string cleanVer = (checkItem != null ? (checkItem.RemoteVersion ?? "") : "").Trim().TrimStart('v', 'V');
-                if (!string.IsNullOrWhiteSpace(cleanVer) && !string.IsNullOrWhiteSpace(entry.ScriptVersionVar))
-                    CPH.SetGlobalVar(entry.ScriptVersionVar, cleanVer, true);
+                if (!string.IsNullOrWhiteSpace(cleanVer))
+                    CPH.SetGlobalVar(prefix + "script_version", cleanVer, true);
             }
 
             // Also sync UpdateChannel in target plugin's data\settings.json (atomic File.Replace) so its GUI matches immediately
