@@ -321,16 +321,13 @@ public class CPHInline
                     LanguageVar = Vars.Language.Trim();
             }
 
-            // Enforce unified sbot_<repo>_* variable names (never allow stale origin/main manifests to inject legacy prefixes like heist_ or OVERLAY_!)
+            // Enforce unified sbot_<repo>_* variable names (exact lowercase prefix via Ordinal, preserving plugin-specific suffixes)
             if (!string.IsNullOrWhiteSpace(Repo) && Repo.StartsWith("sbot_", StringComparison.OrdinalIgnoreCase))
             {
-                string canonicalPrefix = Repo.Trim().ToLowerInvariant() + "_";
-                if (string.IsNullOrWhiteSpace(ScriptVersionVar) || !ScriptVersionVar.StartsWith(canonicalPrefix, StringComparison.OrdinalIgnoreCase))
-                    ScriptVersionVar = canonicalPrefix + "script_version";
-                if (string.IsNullOrWhiteSpace(InstalledDevShaVar) || !InstalledDevShaVar.StartsWith(canonicalPrefix, StringComparison.OrdinalIgnoreCase))
-                    InstalledDevShaVar = canonicalPrefix + "installed_dev_sha";
-                if (string.IsNullOrWhiteSpace(UpdateChannelVar) || !UpdateChannelVar.StartsWith(canonicalPrefix, StringComparison.OrdinalIgnoreCase))
-                    UpdateChannelVar = canonicalPrefix + "update_channel";
+                ScriptVersionVar = CanonicalizePluginGlobalVar(Repo, ScriptVersionVar, "script_version");
+                InstalledDevShaVar = CanonicalizePluginGlobalVar(Repo, InstalledDevShaVar, "installed_dev_sha");
+                UpdateChannelVar = CanonicalizePluginGlobalVar(Repo, UpdateChannelVar, "update_channel");
+                LanguageVar = CanonicalizePluginGlobalVar(Repo, LanguageVar, "language");
             }
 
             if (Tags == null) Tags = new List<string>();
@@ -1884,6 +1881,43 @@ public class CPHInline
         catch { return ""; }
     }
 
+    private static string CanonicalizePluginGlobalVar(string repo, string rawVarName, string defaultSuffix)
+    {
+        string cleanRepo = (repo ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(cleanRepo)) return (rawVarName ?? "").Trim();
+        string canonicalPrefix = cleanRepo + "_";
+        string trimmed = (rawVarName ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return canonicalPrefix + defaultSuffix;
+
+        // Already exact lowercase canonical prefix (case-sensitive!)
+        if (trimmed.StartsWith(canonicalPrefix, StringComparison.Ordinal))
+            return trimmed;
+
+        // Special legacy key without underscore
+        if (string.Equals(trimmed, "heistLanguage", StringComparison.OrdinalIgnoreCase))
+            return "sbot_bankheist_language";
+        if (string.Equals(trimmed, "heistWordPoints", StringComparison.OrdinalIgnoreCase))
+            return "sbot_bankheist_word_points";
+
+        // Rewrite known legacy prefix -> exact canonicalPrefix (preserving suffix, e.g. AICHAT_aiChatUpdateChannel -> sbot_ai_chat_aiChatUpdateChannel)
+        List<Tuple<string, string, string>> rules = GetLegacyGlobalVarPrefixRules();
+        for (int i = 0; i < rules.Count; i++)
+        {
+            if (trimmed.StartsWith(rules[i].Item2, StringComparison.OrdinalIgnoreCase))
+            {
+                string suffix = trimmed.Substring(rules[i].Item2.Length);
+                if (!string.IsNullOrWhiteSpace(suffix))
+                    return canonicalPrefix + suffix;
+            }
+        }
+
+        // Case-only mismatch (e.g. SBOT_COUNTER_foo -> sbot_counter_foo)
+        if (trimmed.StartsWith(canonicalPrefix, StringComparison.OrdinalIgnoreCase))
+            return canonicalPrefix + trimmed.Substring(canonicalPrefix.Length);
+
+        return canonicalPrefix + defaultSuffix;
+    }
+
     private static List<Tuple<string, string, string>> GetLegacyGlobalVarPrefixRules()
     {
         // Tuple: (Repo, LegacyPrefix, UnifiedPrefix)
@@ -2821,9 +2855,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 AtomicWriteUtf8(settingsPath, obj.ToString(Formatting.Indented));
             }
 
-            // 2. Update plugin Global Variable
-            if (!string.IsNullOrWhiteSpace(entry.UpdateChannelVar))
-                CPH.SetGlobalVar(entry.UpdateChannelVar, normChan, true);
+            // 2. Update plugin Global Variable (always enforce exact lowercase sbot_<repo>_* prefix)
+            string chanVar = CanonicalizePluginGlobalVar(repo, entry.UpdateChannelVar, "update_channel");
+            if (!string.IsNullOrWhiteSpace(chanVar))
+                CPH.SetGlobalVar(chanVar, normChan, true);
 
             // 3. Invalidate cached remote status for this plugin
             string owner = entry.GetEffectiveOwner();
@@ -3008,6 +3043,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 
                 if (!string.IsNullOrWhiteSpace(langVar))
                 {
+                    langVar = CanonicalizePluginGlobalVar(repo, langVar, "language");
                     CPH.SetGlobalVar(langVar, normLang, true);
                     touched = true;
                 }
@@ -3153,9 +3189,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 
         try
         {
-            string chanVar = (!string.IsNullOrWhiteSpace(entry.UpdateChannelVar) && entry.UpdateChannelVar.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                ? entry.UpdateChannelVar
-                : (prefix + "update_channel");
+            string chanVar = CanonicalizePluginGlobalVar(repo, entry.UpdateChannelVar, "update_channel");
             CPH.SetGlobalVar(chanVar, normChan, true);
             CPH.SetGlobalVar(prefix + "update_available", "false", true);
 
