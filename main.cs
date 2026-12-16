@@ -27,7 +27,7 @@ public class CPHInline
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
     private const string ScriptVersion = "1.3.1";
-    private const string DefaultUpdateChannel = "dev";
+    private const string DefaultUpdateChannel = "stable";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_plugin_center";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
@@ -102,7 +102,7 @@ public class CPHInline
 
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
     private static readonly Regex StrictOwnerRegex = new Regex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$", RegexOptions.Compiled, RegexTimeout);
-    private static readonly Regex StrictRepoNameRegex = new Regex(@"^[A-Za-z0-9._-]{2,80}$", RegexOptions.Compiled, RegexTimeout);
+    private static readonly Regex StrictRepoNameRegex = new Regex(@"^(?!\.)[A-Za-z0-9._-]{2,80}(?<!\.)\z", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictBranchRegex = new Regex(@"^[A-Za-z0-9._/-]{1,80}$", RegexOptions.Compiled, RegexTimeout);
     private static readonly Regex StrictGitHubUrlRegex = new Regex(@"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{2,80})(?:\.git)?/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
     private static readonly Regex StrictGitHubOwnerUrlRegex = new Regex(@"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
@@ -139,6 +139,7 @@ public class CPHInline
         public string Language { get; set; } = "de";
         public string UninstallCleanupMode { get; set; } = "ask"; // "ask" | "auto_restart" | "wait_exit" | "manual"
         public bool DeleteUserVarsOnUninstall { get; set; } = false;
+        public List<string> TrustedCustomRepos { get; set; } = new List<string>();
         public Dictionary<string, string> CustomMessages { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public PluginCenterSettings()
@@ -154,6 +155,7 @@ public class CPHInline
             Language = "de";
             UninstallCleanupMode = "ask";
             DeleteUserVarsOnUninstall = false;
+            TrustedCustomRepos = new List<string>();
             CustomMessages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
 
@@ -178,11 +180,24 @@ public class CPHInline
             DefaultInstallChannel = string.Equals((DefaultInstallChannel ?? "").Trim(), "dev", StringComparison.OrdinalIgnoreCase) ? "dev" : "stable";
             if (CatalogCacheMinutes < 1) CatalogCacheMinutes = 1;
             if (CatalogCacheMinutes > 120) CatalogCacheMinutes = 120;
-            UpdateChannel = string.Equals((UpdateChannel ?? "").Trim(), "stable", StringComparison.OrdinalIgnoreCase) ? "stable" : "dev";
+            UpdateChannel = string.Equals((UpdateChannel ?? "").Trim(), "dev", StringComparison.OrdinalIgnoreCase) ? "dev" : "stable";
             Language = string.IsNullOrWhiteSpace(Language) ? "de" : Language.Trim().ToLowerInvariant();
             string um = (UninstallCleanupMode ?? "ask").Trim().ToLowerInvariant();
             if (um != "ask" && um != "auto_restart" && um != "wait_exit" && um != "manual") um = "ask";
             UninstallCleanupMode = um;
+            if (TrustedCustomRepos == null)
+                TrustedCustomRepos = new List<string>();
+            else
+            {
+                var dedup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var cleaned = new List<string>();
+                for (int i = 0; i < TrustedCustomRepos.Count; i++)
+                {
+                    string v = (TrustedCustomRepos[i] ?? "").Trim().ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(v) && dedup.Add(v)) cleaned.Add(v);
+                }
+                TrustedCustomRepos = cleaned;
+            }
             if (CustomMessages == null)
                 CustomMessages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             else
@@ -452,6 +467,7 @@ public class CPHInline
         public List<string> TimerIds { get; set; } = new List<string>();
         public List<string> TimerNames { get; set; } = new List<string>();
         public List<string> QueueIds { get; set; } = new List<string>();
+        public int SkippedForeignEntries { get; set; }
         public List<string> GlobalVarKeys { get; set; } = new List<string>();
         public List<string> UserVarKeys { get; set; } = new List<string>();
     }
@@ -996,8 +1012,7 @@ public class CPHInline
                     try
                     {
                         string sbUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileTemplate, cleanOwner, rName, checkBranches[bi], "import.sb");
-                        byte[] probe = HttpGetBytesStrict(sbUrl, 256, 3000, repoToken);
-                        if (probe != null && probe.Length > 0) { hasImportSb = true; break; }
+                        if (RemoteFileExists(sbUrl, 3000, repoToken)) { hasImportSb = true; break; }
                     }
                     catch { }
                 }
@@ -1068,7 +1083,7 @@ public class CPHInline
                 }
                 else if (!string.IsNullOrWhiteSpace(target.Repo))
                 {
-                    string ptp = Path.Combine(GetPluginDataDir(target.Repo), GitHubTokenFileName);
+                    string ptp = Path.Combine(GetPluginDataDir(target.Repo, target.Owner), GitHubTokenFileName);
                     if (File.Exists(ptp)) File.Delete(ptp);
                 }
             }
@@ -1098,6 +1113,8 @@ public class CPHInline
                 PluginCatalogEntry parsedLocal = JsonConvert.DeserializeObject<PluginCatalogEntry>(rawLocal);
                 if (parsedLocal != null && !string.IsNullOrWhiteSpace(parsedLocal.Repo))
                 {
+                    parsedLocal.Owner = cleanOwner;
+                    parsedLocal.Repo = cleanRepo;
                     parsedLocal.Normalize(cleanOwner);
                     manifest = parsedLocal;
                     return true;
@@ -1121,7 +1138,8 @@ public class CPHInline
                     PluginCatalogEntry parsed = JsonConvert.DeserializeObject<PluginCatalogEntry>(json);
                     if (parsed != null)
                     {
-                        if (string.IsNullOrWhiteSpace(parsed.Repo)) parsed.Repo = cleanRepo;
+                        parsed.Owner = cleanOwner;
+                        parsed.Repo = cleanRepo;
                         parsed.Normalize(cleanOwner);
                         manifest = parsed;
                         try
@@ -1147,6 +1165,8 @@ public class CPHInline
                 if (parsedLocal != null)
                 {
                     if (string.IsNullOrWhiteSpace(parsedLocal.Repo)) parsedLocal.Repo = cleanRepo;
+                    parsedLocal.Owner = cleanOwner;
+                    parsedLocal.Repo = cleanRepo;
                     parsedLocal.Normalize(cleanOwner);
                     manifest = parsedLocal;
                     return true;
@@ -1177,7 +1197,15 @@ public class CPHInline
         return repos;
     }
 
+    private static string CachedStreamerBotVersion = null;
+
     private static string DetectStreamerBotVersion()
+    {
+        // Version aendert sich nicht, solange Streamer.bot laeuft
+        return CachedStreamerBotVersion ?? (CachedStreamerBotVersion = ReadStreamerBotVersion());
+    }
+
+    private static string ReadStreamerBotVersion()
     {
         try
         {
@@ -1766,8 +1794,9 @@ public class CPHInline
     private PluginRuntimeItem InspectLocalPluginState(PluginCatalogEntry entry, string defaultChannel)
     {
         string repo = entry != null ? (entry.Repo ?? "").Trim() : "";
-        string pluginDir = GetPluginBaseDir(repo);
-        string settingsPath = Path.Combine(GetPluginDataDir(repo), PluginSettingsFileName);
+        string owner = entry != null ? entry.GetEffectiveOwner() : "";
+        string pluginDir = GetPluginBaseDir(repo, owner);
+        string settingsPath = Path.Combine(GetPluginDataDir(repo, owner), PluginSettingsFileName);
 
         var item = new PluginRuntimeItem
         {
@@ -2278,6 +2307,8 @@ public class CPHInline
                         JToken data = root["data"];
                         if (data != null)
                         {
+                            string expectedGroupPrefix = "[" + repo + "]";
+                            string selfCenterGroupPrefix = "[" + GitHubRepoName + "]";
                             if (data["actions"] is JArray actions)
                             {
                                 foreach (JToken a in actions)
@@ -2285,6 +2316,15 @@ public class CPHInline
                                     string id = a["id"] != null ? (a["id"].Value<string>() ?? "").Trim() : "";
                                     string nm = a["name"] != null ? (a["name"].Value<string>() ?? "").Trim() : "";
                                     string grp = a["group"] != null ? (a["group"].Value<string>() ?? "").Trim() : "";
+                                    bool isSelfProtected = grp.StartsWith(selfCenterGroupPrefix, StringComparison.OrdinalIgnoreCase)
+                                        || nm.StartsWith(selfCenterGroupPrefix, StringComparison.OrdinalIgnoreCase);
+                                    bool matchesRepoScope = !string.IsNullOrEmpty(grp)
+                                        && grp.StartsWith(expectedGroupPrefix, StringComparison.OrdinalIgnoreCase);
+                                    if (isSelfProtected || !matchesRepoScope)
+                                    {
+                                        plan.SkippedForeignEntries++;
+                                        continue;
+                                    }
                                     if (!string.IsNullOrEmpty(id)) actionIds.Add(id);
                                     if (!string.IsNullOrEmpty(nm)) actionNames.Add(nm);
                                     if (!string.IsNullOrEmpty(grp)) actionGroups.Add(grp);
@@ -2296,6 +2336,17 @@ public class CPHInline
                                 {
                                     string id = c["id"] != null ? (c["id"].Value<string>() ?? "").Trim() : "";
                                     string nm = c["name"] != null ? (c["name"].Value<string>() ?? "").Trim() : "";
+                                    string grp = c["group"] != null ? (c["group"].Value<string>() ?? "").Trim() : "";
+                                    bool isSelfProtected = grp.StartsWith(selfCenterGroupPrefix, StringComparison.OrdinalIgnoreCase)
+                                        || nm.StartsWith(selfCenterGroupPrefix, StringComparison.OrdinalIgnoreCase);
+                                    bool matchesRepoScope = string.IsNullOrEmpty(grp)
+                                        ? nm.StartsWith(expectedGroupPrefix, StringComparison.OrdinalIgnoreCase)
+                                        : grp.StartsWith(expectedGroupPrefix, StringComparison.OrdinalIgnoreCase);
+                                    if (isSelfProtected || !matchesRepoScope)
+                                    {
+                                        plan.SkippedForeignEntries++;
+                                        continue;
+                                    }
                                     if (!string.IsNullOrEmpty(id)) commandIds.Add(id);
                                     if (!string.IsNullOrEmpty(nm)) commandNames.Add(nm);
                                 }
@@ -2306,6 +2357,14 @@ public class CPHInline
                                 {
                                     string id = tm["id"] != null ? (tm["id"].Value<string>() ?? "").Trim() : "";
                                     string nm = tm["name"] != null ? (tm["name"].Value<string>() ?? "").Trim() : "";
+                                    bool isSelfProtected = nm.StartsWith(selfCenterGroupPrefix, StringComparison.OrdinalIgnoreCase);
+                                    bool matchesRepoScope = nm.StartsWith(expectedGroupPrefix, StringComparison.OrdinalIgnoreCase)
+                                        || nm.IndexOf(repo, StringComparison.OrdinalIgnoreCase) >= 0;
+                                    if (isSelfProtected || !matchesRepoScope)
+                                    {
+                                        plan.SkippedForeignEntries++;
+                                        continue;
+                                    }
                                     if (!string.IsNullOrEmpty(id)) timerIds.Add(id);
                                     if (!string.IsNullOrEmpty(nm)) timerNames.Add(nm);
                                 }
@@ -2315,6 +2374,16 @@ public class CPHInline
                                 foreach (JToken q in queues)
                                 {
                                     string id = q["id"] != null ? (q["id"].Value<string>() ?? "").Trim() : "";
+                                    string nm = q["name"] != null ? (q["name"].Value<string>() ?? "").Trim() : "";
+                                    bool isSelfProtected = nm.StartsWith(selfCenterGroupPrefix, StringComparison.OrdinalIgnoreCase);
+                                    bool matchesRepoScope = !string.IsNullOrEmpty(nm)
+                                        && (nm.StartsWith(expectedGroupPrefix, StringComparison.OrdinalIgnoreCase)
+                                            || nm.IndexOf(repo, StringComparison.OrdinalIgnoreCase) >= 0);
+                                    if (isSelfProtected || !matchesRepoScope)
+                                    {
+                                        plan.SkippedForeignEntries++;
+                                        continue;
+                                    }
                                     if (!string.IsNullOrEmpty(id)) queueIds.Add(id);
                                 }
                             }
@@ -2330,7 +2399,8 @@ public class CPHInline
         string[] explicitVars = new string[] { e.ScriptVersionVar, e.UpdateChannelVar, e.InstalledDevShaVar, e.LanguageVar };
         for (int i = 0; i < explicitVars.Length; i++)
         {
-            if (!string.IsNullOrWhiteSpace(explicitVars[i]) && !IsProtectedCurrencyOrPointsVar(explicitVars[i]))
+            if (!string.IsNullOrWhiteSpace(explicitVars[i]) && !IsProtectedCurrencyOrPointsVar(explicitVars[i])
+                && explicitVars[i].Trim().StartsWith(repo + "_", StringComparison.OrdinalIgnoreCase))
                 globalKeys.Add(explicitVars[i].Trim());
         }
 
@@ -2531,7 +2601,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
-                Arguments = "-NoProfile -WindowStyle Hidden -File \"" + scriptPath + "\" -SbPid " + pid + " -SbRoot \"" + sbRoot.TrimEnd('\\') + "\" -PlanJson \"" + planPath + "\" -AutoRestart " + (autoRestart ? "1" : "0"),
+                Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + "\" -SbPid " + pid + " -SbRoot \"" + sbRoot.TrimEnd('\\') + "\" -PlanJson \"" + planPath + "\" -AutoRestart " + (autoRestart ? "1" : "0"),
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
@@ -3134,8 +3204,8 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             if (!ValidateSbPayload(payloadText, out string sbErr))
                 throw new Exception("Ungültiges .sb-Paket: " + sbErr);
 
-            // Save to plugins\<repo>\updates\<folderName>\<fileName>
-            string targetDir = Path.Combine(GetPluginUpdatesDir(repo), folderName);
+            // Save to plugins\<folderKey>\updates\<folderName>\<fileName>
+            string targetDir = Path.Combine(GetPluginUpdatesDir(repo, owner), folderName);
             Directory.CreateDirectory(targetDir);
             string targetPath = Path.Combine(targetDir, fileName);
             AtomicWriteUtf8(targetPath, payloadText + "\n");
@@ -3149,7 +3219,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     string mfJson = HttpGetStringStrict(mfUrl, MaxCatalogJsonBytes, HttpTimeoutMs, authToken);
                     if (!string.IsNullOrWhiteSpace(mfJson))
                     {
-                        string mfPath = Path.Combine(GetPluginDataDir(repo), PluginManifestFileName);
+                        string mfPath = Path.Combine(GetPluginDataDir(repo, owner), PluginManifestFileName);
                         AtomicWriteUtf8(mfPath, mfJson);
                     }
                 }
@@ -3211,7 +3281,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             }
 
             // Also sync UpdateChannel in target plugin's data\settings.json (atomic File.Replace) so its GUI matches immediately
-            string settingsPath = Path.Combine(GetPluginDataDir(repo), "settings.json");
+            string settingsPath = Path.Combine(GetPluginDataDir(repo, entry.GetEffectiveOwner()), "settings.json");
             if (File.Exists(settingsPath))
             {
                 try
@@ -3369,12 +3439,59 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         return HttpGetBytesStrict(url, maxBytes, timeoutMs, tok);
     }
 
+    private class HttpCacheEntry
+    {
+        public DateTime Utc;
+        public string ETag;
+        public byte[] Data;
+        public WebException NotFound;
+    }
+
+    private const int HttpCacheSeconds = 60;
+    private static readonly Dictionary<string, HttpCacheEntry> HttpCache = new Dictionary<string, HttpCacheEntry>(StringComparer.Ordinal);
+
+    private static bool IsSafeGuiAction(string name)
+    {
+        return !string.IsNullOrEmpty(name) && name.StartsWith("[", StringComparison.Ordinal)
+            && name.EndsWith(" - Settings GUI - Open GUI", StringComparison.Ordinal);
+    }
+
+    private bool RemoteFileExists(string url, int timeoutMs, string authToken)
+    {
+        Uri uri = new Uri(url, UriKind.Absolute);
+        if (uri.Scheme != "https" || !IsAllowedGitHubHost(uri.Host)) return false;
+        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(uri);
+        req.Method = "HEAD";
+        req.Timeout = timeoutMs;
+        req.AllowAutoRedirect = false;
+        req.UserAgent = GitHubRepoName + "/" + ScriptVersion;
+        if (!string.IsNullOrEmpty(authToken)) req.Headers["Authorization"] = "Bearer " + authToken;
+        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            return resp.StatusCode == HttpStatusCode.OK;
+    }
+
     private byte[] HttpGetBytesStrict(string url, int maxBytes, int timeoutMs, string authToken)
     {
         try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
 
         string currentUrl = url;
         string token = (authToken ?? "").Trim();
+
+        // Pakete und Pruefsummen nie cachen, damit sie immer frisch sind
+        bool cacheable = !url.EndsWith(".sb", StringComparison.OrdinalIgnoreCase)
+            && !url.EndsWith(Sha256SumsFileName, StringComparison.Ordinal);
+        string cacheKey = url + "|" + token.GetHashCode();
+        HttpCacheEntry hit = null;
+        if (cacheable)
+        {
+            lock (CacheLock) { HttpCache.TryGetValue(cacheKey, out hit); }
+            if (hit != null && hit.Data != null && hit.Data.Length > maxBytes) hit = null;
+            if (hit != null && (DateTime.UtcNow - hit.Utc).TotalSeconds < HttpCacheSeconds)
+            {
+                if (hit.NotFound != null) throw hit.NotFound;
+                return hit.Data;
+            }
+        }
 
         for (int hop = 0; hop < 4; hop++)
         {
@@ -3394,7 +3511,26 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             if (hop == 0 && !string.IsNullOrEmpty(token))
                 req.Headers["Authorization"] = "Bearer " + token;
 
-            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            if (hop == 0 && hit != null && !string.IsNullOrEmpty(hit.ETag))
+                req.Headers["If-None-Match"] = hit.ETag;
+
+            HttpWebResponse response;
+            try { response = (HttpWebResponse)req.GetResponse(); }
+            catch (WebException wex)
+            {
+                HttpWebResponse err = wex.Response as HttpWebResponse;
+                if (err != null && err.StatusCode == HttpStatusCode.NotModified && hit != null && hit.Data != null)
+                {
+                    err.Close();
+                    hit.Utc = DateTime.UtcNow;
+                    return hit.Data;
+                }
+                if (cacheable && err != null && err.StatusCode == HttpStatusCode.NotFound)
+                    lock (CacheLock) { HttpCache[cacheKey] = new HttpCacheEntry { Utc = DateTime.UtcNow, NotFound = wex }; }
+                throw;
+            }
+
+            using (HttpWebResponse resp = response)
             {
                 int code = (int)resp.StatusCode;
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
@@ -3422,7 +3558,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                             throw new Exception("Antwort überschreitet Größenlimit (" + maxBytes + " Bytes).");
                         ms.Write(buf, 0, read);
                     }
-                    return ms.ToArray();
+                    byte[] data = ms.ToArray();
+                    if (cacheable)
+                        lock (CacheLock) { HttpCache[cacheKey] = new HttpCacheEntry { Utc = DateTime.UtcNow, ETag = resp.Headers["ETag"], Data = data }; }
+                    return data;
                 }
             }
         }
@@ -3434,10 +3573,15 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
     {
         sourceLabel = "Kein Token";
         string cleanRepo = (repoName ?? "").Trim();
+        string cleanOwner = (ownerHint ?? "").Trim();
+        bool isForeignOwner = !string.IsNullOrEmpty(cleanOwner)
+            && StrictOwnerRegex.IsMatch(cleanOwner)
+            && !string.Equals(cleanOwner, GitHubRepoOwner, StringComparison.OrdinalIgnoreCase);
+
         if (!string.IsNullOrEmpty(cleanRepo) && StrictRepoNameRegex.IsMatch(cleanRepo) &&
             !string.Equals(cleanRepo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
         {
-            string pluginTokPath = Path.Combine(GetPluginDataDir(cleanRepo), GitHubTokenFileName);
+            string pluginTokPath = Path.Combine(GetPluginDataDir(cleanRepo, cleanOwner), GitHubTokenFileName);
             string pluginTok = ReadSecretFile(pluginTokPath);
             if (!string.IsNullOrEmpty(pluginTok))
             {
@@ -3446,7 +3590,6 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             }
         }
 
-        string cleanOwner = (ownerHint ?? "").Trim();
         if (!string.IsNullOrEmpty(cleanOwner) && StrictOwnerRegex.IsMatch(cleanOwner))
         {
             string ownerTokPath = GetOwnerTokenFilePath(cleanOwner);
@@ -3457,6 +3600,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 return ownerTok;
             }
         }
+
+        // Security: Never send Plugin Center's own token or global env token to foreign GitHub owners
+        if (isForeignOwner)
+            return "";
 
         string centerPath = Path.Combine(GetPluginDataDir(GitHubRepoName), GitHubTokenFileName);
         string centerTok = ReadSecretFile(centerPath);
@@ -3552,11 +3699,18 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         return "";
     }
 
+    private static readonly Dictionary<string, Tuple<DateTime, string>> SecretCache = new Dictionary<string, Tuple<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
+
     private static string ReadSecretFile(string path)
     {
         try
         {
             if (!File.Exists(path)) return "";
+            DateTime stamp = File.GetLastWriteTimeUtc(path);
+            lock (SecretCache)
+            {
+                if (SecretCache.TryGetValue(path, out Tuple<DateTime, string> c) && c.Item1 == stamp) return c.Item2;
+            }
             string raw = File.ReadAllText(path, Encoding.UTF8).Trim();
             if (string.IsNullOrEmpty(raw)) return "";
             string plain = UnprotectSecretDpapi(raw, out bool wasPlain);
@@ -3564,6 +3718,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             {
                 // Auto-migrate legacy plaintext file to DPAPI (only overwrites if encryption succeeds)
                 try { SaveSecretFile(path, plain); } catch { }
+            }
+            else if (!string.IsNullOrEmpty(plain))
+            {
+                lock (SecretCache) { SecretCache[path] = Tuple.Create(stamp, plain); }
             }
             return plain;
         }
@@ -3611,24 +3769,37 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         return Environment.CurrentDirectory;
     }
 
-    private static string GetPluginBaseDir(string repoName)
+    private static string GetPluginFolderKey(string repoName, string owner = "")
     {
-        return Path.Combine(Path.Combine(GetStreamerBotRootDir(), PluginsRootFolderName), repoName);
+        string cleanRepo = (repoName ?? "").Trim();
+        string cleanOwner = (owner ?? "").Trim();
+        if (!string.IsNullOrEmpty(cleanOwner)
+            && StrictOwnerRegex.IsMatch(cleanOwner)
+            && !string.Equals(cleanOwner, GitHubRepoOwner, StringComparison.OrdinalIgnoreCase))
+        {
+            return cleanOwner + "__" + cleanRepo;
+        }
+        return cleanRepo;
     }
 
-    private static string GetPluginDataDir(string repoName)
+    private static string GetPluginBaseDir(string repoName, string owner = "")
     {
-        return Path.Combine(GetPluginBaseDir(repoName), PluginDataFolderName);
+        return Path.Combine(Path.Combine(GetStreamerBotRootDir(), PluginsRootFolderName), GetPluginFolderKey(repoName, owner));
     }
 
-    private static string GetPluginUpdatesDir(string repoName)
+    private static string GetPluginDataDir(string repoName, string owner = "")
     {
-        return Path.Combine(GetPluginBaseDir(repoName), PluginUpdatesFolderName);
+        return Path.Combine(GetPluginBaseDir(repoName, owner), PluginDataFolderName);
     }
 
-    private static string GetPluginBackupsDir(string repoName)
+    private static string GetPluginUpdatesDir(string repoName, string owner = "")
     {
-        return Path.Combine(GetPluginDataDir(repoName), PluginBackupsFolderName);
+        return Path.Combine(GetPluginBaseDir(repoName, owner), PluginUpdatesFolderName);
+    }
+
+    private static string GetPluginBackupsDir(string repoName, string owner = "")
+    {
+        return Path.Combine(GetPluginDataDir(repoName, owner), PluginBackupsFolderName);
     }
 
     private static string GetSettingsFilePath()
@@ -3749,10 +3920,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         if (s == null) return;
         try
         {
-            CPH.SetGlobalVar(VarScriptVersion, ScriptVersion, true);
-            CPH.SetGlobalVar(VarLanguage, s.Language, true);
-            CPH.SetGlobalVar(VarUpdateChannel, s.UpdateChannel, true);
-            CPH.SetGlobalVar(VarDefaultInstallChannel, s.DefaultInstallChannel, true);
+            if (GetGlobalStringRaw(VarScriptVersion) != ScriptVersion) CPH.SetGlobalVar(VarScriptVersion, ScriptVersion, true);
+            if (GetGlobalStringRaw(VarLanguage) != s.Language) CPH.SetGlobalVar(VarLanguage, s.Language, true);
+            if (GetGlobalStringRaw(VarUpdateChannel) != s.UpdateChannel) CPH.SetGlobalVar(VarUpdateChannel, s.UpdateChannel, true);
+            if (GetGlobalStringRaw(VarDefaultInstallChannel) != s.DefaultInstallChannel) CPH.SetGlobalVar(VarDefaultInstallChannel, s.DefaultInstallChannel, true);
         }
         catch { }
     }
@@ -5305,6 +5476,32 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         return;
                 }
 
+                string entryOwner = entry.GetEffectiveOwner();
+                bool isExternalSource = !string.Equals(entryOwner, GitHubRepoOwner, StringComparison.OrdinalIgnoreCase);
+                if (isExternalSource)
+                {
+                    string trustKey = (entryOwner + "/" + entry.Repo).ToLowerInvariant();
+                    PluginCenterSettings curSet = LoadSettings();
+                    bool alreadyTrusted = curSet.TrustedCustomRepos != null && curSet.TrustedCustomRepos.Contains(trustKey);
+                    if (!alreadyTrusted)
+                    {
+                        string warnMsg = "⚠️ SICHERHEITSWARNUNG — FREMDE QUELLE!\n\n"
+                            + "Quelle: " + entryOwner + "/" + entry.Repo + "\n\n"
+                            + "Streamer.bot-Pakete (.sb) enthalten ausführbaren C#-Code, der mit deinen vollen Benutzerrechten läuft.\n"
+                            + "Importiere Plugins aus fremden Repositories nur, wenn du dem Autor vertraust und den Code geprüft hast.\n\n"
+                            + "Möchtest du dieser Quelle vertrauen und fortfahren?";
+                        if (MessageBox.Show(win, warnMsg, "Fremde Quelle bestätigen", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                            return;
+
+                        if (curSet.TrustedCustomRepos == null) curSet.TrustedCustomRepos = new List<string>();
+                        if (!curSet.TrustedCustomRepos.Contains(trustKey))
+                        {
+                            curSet.TrustedCustomRepos.Add(trustKey);
+                            SaveSettings(curSet);
+                        }
+                    }
+                }
+
                 isCatalogBusy = true;
                 string modeName = fullImport ? "import.sb (Neuinstallation)" : "update.sb (Update)";
                 txtStatus.Text = "⬇️ Lade " + entry.Name + " [" + channel.ToUpperInvariant() + "] " + modeName + "...";
@@ -5834,6 +6031,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                             {
                                 try
                                 {
+                                    if (!IsSafeGuiAction(capturedItem.Entry.OpenGuiAction)) throw new Exception("Unzulässige GUI-Action im Manifest.");
                                     CPH.RunAction(capturedItem.Entry.OpenGuiAction, true);
                                     txtStatus.Text = "⚙️ Öffne " + capturedItem.Entry.Name + " Settings-GUI...";
                                 }
@@ -6214,7 +6412,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             {
                 if (selectedDetailItem != null && !string.IsNullOrEmpty(selectedDetailItem.Entry.OpenGuiAction))
                 {
-                    try { CPH.RunAction(selectedDetailItem.Entry.OpenGuiAction, true); } catch { }
+                    try { if (IsSafeGuiAction(selectedDetailItem.Entry.OpenGuiAction)) CPH.RunAction(selectedDetailItem.Entry.OpenGuiAction, true); } catch { }
                 }
             };
             btnDetOpenFolder.Click += delegate { if (selectedDetailItem != null) openFolderSafe(selectedDetailItem.LocalPluginDir); };
@@ -6692,7 +6890,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             btnOpenGitHub.Click += delegate { openUrlSafe(GitHubRepoUrl); };
             btnMigrate.Click += delegate
             {
-                lock (CacheLock) { CachedPublicRepos = null; RemoteStatusCache.Clear(); }
+                lock (CacheLock) { CachedPublicRepos = null; RemoteStatusCache.Clear(); HttpCache.Clear(); }
                 string cp = Path.Combine(GetPluginDataDir(GitHubRepoName), CatalogCacheFileName);
                 try { if (File.Exists(cp)) File.Delete(cp); } catch { }
                 txtStatus.Text = "🧹 Katalog-Cache geleert — lade neu...";
@@ -6859,7 +7057,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                             bindToUi(working);
                         }
                     }
-                    refreshLiveStatus();
+                    if (tabPanels[4].IsVisible && win.WindowState != WindowState.Minimized) refreshLiveStatus();
                 }
                 catch { }
             };
