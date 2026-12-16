@@ -86,6 +86,22 @@ U0JBRR+LCAAAAAAABADsvdmS6krSJvoqZfviXJz9V28Eyd7Jf5eQzMNKJgFqa2tDUi4gkYBKZtrOa52r
 
 ---
 
+## 📋 Eigene Plugins für das Plugin Center vorbereiten (`plugin.catalog.json`)
+
+Damit `sbot_plugin_center` ein eigenes oder fremdes `sbot_*`-Repository automatisch erkennt, sauber anzeigt, installieren/updaten und dessen Settings-GUI öffnen kann, benötigt das Ziel-Repository im Root:
+
+1. **`plugin.catalog.json`** (`schemaVersion: 1`) mit mindestens:
+   - `repo`, `owner`, `name`, `icon`, `category`, `description`, `author`, `license`, `version`, `visibility`
+   - `channels`: `{ "stable": "main", "dev": "dev" }`
+   - `packages`: `{ "import": "import.sb", "update": "update.sb", "sums": "SHA256SUMS" }`
+   - `openGuiAction`: exakter Streamer.bot-Action-Name (z. B. `"[Heart Rate] - Settings GUI - Open GUI"`)
+   - `vars`: exakte Global-Variable-Namen (`scriptVersion`, `updateChannel`, `installedDevSha`, `language`)
+   - `minStreamerBotVersion` & `streamerBotVersionRange` (`">=1.0.7 <2.0.0"`)
+2. **Release-/Branch-Pakete im Root:** `import.sb`, `update.sb` und `SHA256SUMS` (Lowercase-SHA-256 für beide `.sb`-Dateien).
+3. **Für offizielle `neoshadow02/sbot_*`-Plugins zusätzlich:** Eintrag in [`plugins.json`](plugins.json) dieses Repositories ergänzen.
+
+---
+
 ## 📄 Lizenz
 
 Veröffentlicht unter der **Apache-2.0**-Lizenz — siehe [`LICENSE`](LICENSE).
