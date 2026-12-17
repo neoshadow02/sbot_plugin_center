@@ -1037,7 +1037,7 @@ public class CPHInline
             found.Add(entry);
         }
 
-        found.Sort(delegate(PluginCatalogEntry a, PluginCatalogEntry b)
+        found.Sort(delegate (PluginCatalogEntry a, PluginCatalogEntry b)
         {
             return string.Compare(a.Name ?? a.Repo, b.Name ?? b.Repo, StringComparison.OrdinalIgnoreCase);
         });
@@ -1055,7 +1055,7 @@ public class CPHInline
 
         List<CustomSourceEntry> sources = LoadCustomSources();
         bool isOwner = target.IsOwnerSource();
-        int removed = sources.RemoveAll(delegate(CustomSourceEntry x)
+        int removed = sources.RemoveAll(delegate (CustomSourceEntry x)
         {
             if (isOwner)
                 return x.IsOwnerSource() && string.Equals(x.Owner, target.Owner, StringComparison.OrdinalIgnoreCase);
@@ -1426,7 +1426,7 @@ public class CPHInline
             }
 
             List<CustomSourceEntry> ownerSources = LoadCustomSources();
-            ownerSources.RemoveAll(delegate(CustomSourceEntry x)
+            ownerSources.RemoveAll(delegate (CustomSourceEntry x)
             {
                 return x.IsOwnerSource() && string.Equals(x.Owner, owner, StringComparison.OrdinalIgnoreCase);
             });
@@ -1528,7 +1528,7 @@ public class CPHInline
 
         // 3. Persist in custom_sources.json
         List<CustomSourceEntry> sources = LoadCustomSources();
-        sources.RemoveAll(delegate(CustomSourceEntry x) { return string.Equals(x.Repo, repo, StringComparison.OrdinalIgnoreCase); });
+        sources.RemoveAll(delegate (CustomSourceEntry x) { return string.Equals(x.Repo, repo, StringComparison.OrdinalIgnoreCase); });
         sources.Add(new CustomSourceEntry
         {
             Owner = owner,
@@ -1752,7 +1752,7 @@ public class CPHInline
         }
 
         var items = new List<PluginRuntimeItem>(itemsByRepo.Values);
-        items.Sort(delegate(PluginRuntimeItem a, PluginRuntimeItem b)
+        items.Sort(delegate (PluginRuntimeItem a, PluginRuntimeItem b)
         {
             if (a.IsInstalled != b.IsInstalled) return a.IsInstalled ? -1 : 1;
             return string.Compare(a.Entry.Name ?? a.Entry.Repo, b.Entry.Name ?? b.Entry.Repo, StringComparison.OrdinalIgnoreCase);
@@ -3041,7 +3041,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         catch { }
 
         var list = new List<PluginCatalogEntry>(byRepo.Values);
-        list.Sort(delegate(PluginCatalogEntry a, PluginCatalogEntry b)
+        list.Sort(delegate (PluginCatalogEntry a, PluginCatalogEntry b)
         {
             return string.Compare(a.Name ?? a.Repo, b.Name ?? b.Repo, StringComparison.OrdinalIgnoreCase);
         });
@@ -4637,9 +4637,9 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
     <Border DockPanel.Dock=""Bottom"" Background=""{StaticResource BgHeader}"" BorderBrush=""{StaticResource BorderSubtle}"" BorderThickness=""0,1,0,0"" Padding=""18,11"">
       <DockPanel>
         <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"">
-          <Button x:Name=""BtnDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnSave"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}""/>
-          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+          <Button x:Name=""BtnDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
+          <Button x:Name=""BtnSave"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
+          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}""/>
         </StackPanel>
         <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
           <Ellipse x:Name=""EllFooterDot"" Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,8,0""/>
@@ -5081,7 +5081,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 
             lock (UiLock) { ActiveSettingsWindow = win; }
 
-            Func<byte, byte, byte, SolidColorBrush> brush = delegate(byte r, byte g, byte b)
+            Func<byte, byte, byte, SolidColorBrush> brush = delegate (byte r, byte g, byte b)
             {
                 var br = new SolidColorBrush(Color.FromRgb(r, g, b));
                 br.Freeze();
@@ -5259,7 +5259,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             cmbOwnerFilter.Items.Add("Alle Owner");
             cmbOwnerFilter.SelectedIndex = 0;
 
-            Action<TextBox, TextBlock> attachTextPlaceholder = delegate(TextBox tb, TextBlock ph)
+            Action<TextBox, TextBlock> attachTextPlaceholder = delegate (TextBox tb, TextBlock ph)
             {
                 if (tb == null || ph == null) return;
                 Action sync = delegate { ph.Visibility = (tb.IsKeyboardFocused || !string.IsNullOrEmpty(tb.Text)) ? Visibility.Collapsed : Visibility.Visible; };
@@ -5268,7 +5268,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 tb.TextChanged += delegate { sync(); };
                 sync();
             };
-            Action<PasswordBox, TextBlock> attachPasswordPlaceholder = delegate(PasswordBox pb, TextBlock ph)
+            Action<PasswordBox, TextBlock> attachPasswordPlaceholder = delegate (PasswordBox pb, TextBlock ph)
             {
                 if (pb == null || ph == null) return;
                 Action sync = delegate { ph.Visibility = (pb.IsKeyboardFocused || !string.IsNullOrEmpty(pb.Password)) ? Visibility.Collapsed : Visibility.Visible; };
@@ -5292,7 +5292,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             cmbUninstallMode.Items.Add("Nur manuell (kein Post-Exit-Helper)");
             cmbUninstallMode.SelectedIndex = 0;
 
-            Func<string, int> uninstallModeToIdx = delegate(string m)
+            Func<string, int> uninstallModeToIdx = delegate (string m)
             {
                 switch ((m ?? "ask").Trim().ToLowerInvariant())
                 {
@@ -5302,7 +5302,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     default: return 0;
                 }
             };
-            Func<int, string> idxToUninstallMode = delegate(int idx)
+            Func<int, string> idxToUninstallMode = delegate (int idx)
             {
                 switch (idx)
                 {
@@ -5347,7 +5347,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             List<PluginRuntimeItem> catalogItems = new List<PluginRuntimeItem>();
             PluginRuntimeItem selectedDetailItem = null;
 
-            Action<string> openUrlSafe = delegate(string url)
+            Action<string> openUrlSafe = delegate (string url)
             {
                 try
                 {
@@ -5357,7 +5357,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 catch { }
             };
 
-            Action<string> openFolderSafe = delegate(string dir)
+            Action<string> openFolderSafe = delegate (string dir)
             {
                 try
                 {
@@ -5367,7 +5367,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 catch { }
             };
 
-            Action<ScrollViewer, WrapPanel> resizeFluidCards = delegate(ScrollViewer sv, WrapPanel wp)
+            Action<ScrollViewer, WrapPanel> resizeFluidCards = delegate (ScrollViewer sv, WrapPanel wp)
             {
                 if (sv == null || wp == null) return;
                 double sbAllowance = sv.ComputedVerticalScrollBarVisibility == Visibility.Visible ? 16.0 : 4.0;
@@ -5396,7 +5396,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             };
 
             svPlugins.SizeChanged += delegate { scheduleFluidResize(); };
-            svPlugins.ScrollChanged += delegate(object sObj, ScrollChangedEventArgs eArgs) { if (Math.Abs(eArgs.ViewportWidthChange) > 0.5) scheduleFluidResize(); };
+            svPlugins.ScrollChanged += delegate (object sObj, ScrollChangedEventArgs eArgs) { if (Math.Abs(eArgs.ViewportWidthChange) > 0.5) scheduleFluidResize(); };
             win.SizeChanged += delegate { scheduleFluidResize(); };
             win.Loaded += delegate { scheduleFluidResize(); };
 
@@ -5406,7 +5406,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             Action renderPluginCards = null;
             Action<bool> refreshCatalogAsync = null;
 
-            selectMainTab = delegate(int idx)
+            selectMainTab = delegate (int idx)
             {
                 for (int i = 0; i < navBtns.Length; i++)
                 {
@@ -5427,7 +5427,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             List<CustomSourceEntry> loadedCustomSources = new List<CustomSourceEntry>();
             Action refreshCustomSourcesUi = null;
 
-            Action<int> selectTab1Sub = delegate(int subIdx)
+            Action<int> selectTab1Sub = delegate (int subIdx)
             {
                 tab1SubPanel0.Visibility = subIdx == 0 ? Visibility.Visible : Visibility.Collapsed;
                 tab1SubPanel1.Visibility = subIdx == 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -5442,7 +5442,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             tab1SubBtn1.Click += delegate { selectTab1Sub(1); };
             tab1SubBtn2.Click += delegate { selectTab1Sub(2); };
 
-            Action<PluginCatalogEntry, string, bool, bool> runPluginDownload = delegate(PluginCatalogEntry entry, string channel, bool fullImport, bool force)
+            Action<PluginCatalogEntry, string, bool, bool> runPluginDownload = delegate (PluginCatalogEntry entry, string channel, bool fullImport, bool force)
             {
                 if (entry == null || isCatalogBusy) return;
 
@@ -5579,7 +5579,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 });
             };
 
-            Action<PluginRuntimeItem, string> runChannelSwitch = delegate(PluginRuntimeItem item, string targetChannel)
+            Action<PluginRuntimeItem, string> runChannelSwitch = delegate (PluginRuntimeItem item, string targetChannel)
             {
                 if (item == null || item.Entry == null || isCatalogBusy) return;
                 if (!SwitchPluginChannel(item.Entry, targetChannel, out string swMsg))
@@ -5601,7 +5601,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 }
             };
 
-            Action<PluginRuntimeItem> runLocalReinstall = delegate(PluginRuntimeItem item)
+            Action<PluginRuntimeItem> runLocalReinstall = delegate (PluginRuntimeItem item)
             {
                 if (item == null || item.Entry == null) return;
                 string sbPath = !string.IsNullOrEmpty(item.LocalImportSbPath) ? item.LocalImportSbPath : FindLatestLocalImportSb(item.Entry.Repo);
@@ -5650,7 +5650,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 }
             };
 
-            Action<PluginRuntimeItem, bool> runPluginUninstall = delegate(PluginRuntimeItem item, bool deletePluginFolder)
+            Action<PluginRuntimeItem, bool> runPluginUninstall = delegate (PluginRuntimeItem item, bool deletePluginFolder)
             {
                 if (item == null || item.Entry == null || isCatalogBusy) return;
                 if (string.Equals(item.Entry.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
@@ -5717,7 +5717,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 refreshCatalogAsync(false);
             };
 
-            bindDetailPanel = delegate(PluginRuntimeItem item)
+            bindDetailPanel = delegate (PluginRuntimeItem item)
             {
                 selectedDetailItem = item;
                 if (item == null || item.Entry == null)
@@ -6111,7 +6111,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 scheduleFluidResize();
             };
 
-            refreshCatalogAsync = delegate(bool forceRefresh)
+            refreshCatalogAsync = delegate (bool forceRefresh)
             {
                 if (isCatalogBusy) return;
                 isCatalogBusy = true;
@@ -6172,7 +6172,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 });
             };
 
-            Action<CustomSourceEntry> bindSelectedSource = delegate(CustomSourceEntry cs)
+            Action<CustomSourceEntry> bindSelectedSource = delegate (CustomSourceEntry cs)
             {
                 if (cs == null)
                 {
@@ -6314,7 +6314,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 }
             };
 
-            Action<bool> addRepoFromLinkAsync = delegate(bool installImmediately)
+            Action<bool> addRepoFromLinkAsync = delegate (bool installImmediately)
             {
                 if (isCatalogBusy) return;
                 string normalizedUrl = NormalizeGitHubSourceUrlInput(txtAddRepoUrl.Text);
@@ -6373,7 +6373,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 if (!string.IsNullOrEmpty(norm) && !string.Equals(txtAddRepoUrl.Text, norm, StringComparison.Ordinal))
                     txtAddRepoUrl.Text = norm;
             };
-            txtAddRepoUrl.KeyDown += delegate(object sObj, System.Windows.Input.KeyEventArgs eKey)
+            txtAddRepoUrl.KeyDown += delegate (object sObj, System.Windows.Input.KeyEventArgs eKey)
             {
                 if (eKey.Key == System.Windows.Input.Key.Enter || eKey.Key == System.Windows.Input.Key.Return)
                 {
@@ -6381,7 +6381,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     addRepoFromLinkAsync(false);
                 }
             };
-            pwdAddRepoToken.KeyDown += delegate(object sObj, System.Windows.Input.KeyEventArgs eKey)
+            pwdAddRepoToken.KeyDown += delegate (object sObj, System.Windows.Input.KeyEventArgs eKey)
             {
                 if (eKey.Key == System.Windows.Input.Key.Enter || eKey.Key == System.Windows.Input.Key.Return)
                 {
@@ -6619,7 +6619,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             };
 
             // Tab 4: Self-Updater events
-            Action<string> styleUpdateBanner = delegate(string state)
+            Action<string> styleUpdateBanner = delegate (string state)
             {
                 if (state == "ok")
                 {
@@ -6647,7 +6647,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 }
             };
 
-            Action<string> applyChanBadge = delegate(string chan)
+            Action<string> applyChanBadge = delegate (string chan)
             {
                 bool isDev = string.Equals(chan, "dev", StringComparison.OrdinalIgnoreCase);
                 bdChanBadge.Background = isDev ? brush(58, 43, 18) : brush(20, 50, 34);
@@ -6658,7 +6658,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 win.Title = "Plugin Center Settings — v" + ScriptVersion + " (" + (isDev ? "DEV" : "STABLE") + ")";
             };
 
-            Action<string, bool> runSelfUpdateCheckAsync = delegate(string chan, bool force)
+            Action<string, bool> runSelfUpdateCheckAsync = delegate (string chan, bool force)
             {
                 int seq = Interlocked.Increment(ref updateCheckSeq);
                 styleUpdateBanner("unknown");
@@ -6973,7 +6973,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             btnLogOpenGitHub.Click += delegate { openUrlSafe(currentChangelogMode == "dev" ? GitHubDevCommitsWebUrl : GitHubReleasesWebUrl); };
 
             // Bind UI from settings
-            Action<PluginCenterSettings> bindToUi = delegate(PluginCenterSettings s)
+            Action<PluginCenterSettings> bindToUi = delegate (PluginCenterSettings s)
             {
                 isBindingUi = true;
                 try
