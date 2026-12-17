@@ -4638,8 +4638,8 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
       <DockPanel>
         <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"">
           <Button x:Name=""BtnDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnCancel"" Content=""Abbrechen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
           <Button x:Name=""BtnSave"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}""/>
+          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
         </StackPanel>
         <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
           <Ellipse x:Name=""EllFooterDot"" Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,8,0""/>
@@ -5481,7 +5481,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 if (isExternalSource)
                 {
                     string trustKey = (entryOwner + "/" + entry.Repo).ToLowerInvariant();
-                    PluginCenterSettings curSet = LoadSettings();
+                    PluginCenterSettings curSet = GetLoadedSettings();
                     bool alreadyTrusted = curSet.TrustedCustomRepos != null && curSet.TrustedCustomRepos.Contains(trustKey);
                     if (!alreadyTrusted)
                     {
@@ -5497,7 +5497,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         if (!curSet.TrustedCustomRepos.Contains(trustKey))
                         {
                             curSet.TrustedCustomRepos.Add(trustKey);
-                            SaveSettings(curSet);
+                            SaveSettingsWithBackup(curSet, false);
                         }
                     }
                 }
