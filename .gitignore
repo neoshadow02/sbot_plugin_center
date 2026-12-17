@@ -9,3 +9,11 @@ obj/
 __pycache__/
 *.pyc
 .vs/
+
+# Standard sbot_* ignores
+*_auth.txt
+*_api_key.txt
+*.user
+*.suo
+.DS_Store
+Thumbs.db
