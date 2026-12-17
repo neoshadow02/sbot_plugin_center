@@ -3511,7 +3511,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             if (hop == 0 && !string.IsNullOrEmpty(token))
                 req.Headers["Authorization"] = "Bearer " + token;
 
-            if (hop == 0 && hit != null && !string.IsNullOrEmpty(hit.ETag))
+            if (hop == 0 && hit != null && hit.Data != null && !string.IsNullOrEmpty(hit.ETag))
                 req.Headers["If-None-Match"] = hit.ETag;
 
             HttpWebResponse response;
@@ -3533,6 +3533,11 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             using (HttpWebResponse resp = response)
             {
                 int code = (int)resp.StatusCode;
+                if (resp.StatusCode == HttpStatusCode.NotModified && hit != null && hit.Data != null)
+                {
+                    hit.Utc = DateTime.UtcNow;
+                    return hit.Data;
+                }
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
                 {
                     string loc = resp.Headers["Location"];
