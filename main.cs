@@ -26,7 +26,7 @@ public class CPHInline
     // =========================================================================
     // PROJECT & UPDATE CONSTANTS
     // =========================================================================
-    private const string ScriptVersion = "1.3.1";
+    private const string ScriptVersion = "1.4.0";
     private const string DefaultUpdateChannel = "stable";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_plugin_center";
@@ -136,7 +136,7 @@ public class CPHInline
         public bool CheckForUpdates { get; set; } = true;
         public bool UpdateNotifyChat { get; set; } = true;
         public bool DebugMode { get; set; } = false;
-        public string Language { get; set; } = "de";
+        public string Language { get; set; } = "";
         public string UninstallCleanupMode { get; set; } = "ask"; // "ask" | "auto_restart" | "wait_exit" | "manual"
         public bool DeleteUserVarsOnUninstall { get; set; } = false;
         public List<string> TrustedCustomRepos { get; set; } = new List<string>();
@@ -152,7 +152,7 @@ public class CPHInline
             CheckForUpdates = true;
             UpdateNotifyChat = true;
             DebugMode = false;
-            Language = "de";
+            Language = "";
             UninstallCleanupMode = "ask";
             DeleteUserVarsOnUninstall = false;
             TrustedCustomRepos = new List<string>();
@@ -181,7 +181,7 @@ public class CPHInline
             if (CatalogCacheMinutes < 1) CatalogCacheMinutes = 1;
             if (CatalogCacheMinutes > 120) CatalogCacheMinutes = 120;
             UpdateChannel = string.Equals((UpdateChannel ?? "").Trim(), "dev", StringComparison.OrdinalIgnoreCase) ? "dev" : "stable";
-            Language = string.IsNullOrWhiteSpace(Language) ? "de" : Language.Trim().ToLowerInvariant();
+            Language = string.IsNullOrWhiteSpace(Language) ? "" : Language.Trim().ToLowerInvariant();
             string um = (UninstallCleanupMode ?? "ask").Trim().ToLowerInvariant();
             if (um != "ask" && um != "auto_restart" && um != "wait_exit" && um != "manual") um = "ask";
             UninstallCleanupMode = um;
@@ -3847,6 +3847,28 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         catch { }
     }
 
+    private bool IsDebugModeEnabled()
+    {
+        try
+        {
+            PluginCenterSettings s = GetLoadedSettings();
+            return s != null && s.DebugMode;
+        }
+        catch { return false; }
+    }
+
+    private void LogDebug(string msg)
+    {
+        if (string.IsNullOrEmpty(msg) || !IsDebugModeEnabled()) return;
+        try { CPH.LogInfo($"{LogTag} [DEBUG] {SanitizeLogText(msg)}"); } catch { }
+    }
+
+    private bool HasLegacySettings()
+    {
+        return !string.IsNullOrEmpty(GetGlobalStringRaw("pcUpdateChannel"))
+            || !string.IsNullOrEmpty(GetGlobalStringRaw("pcLanguage"));
+    }
+
     private PluginCenterSettings GetLoadedSettings(bool forceDiskReload = false)
     {
         lock (SettingsLock)
@@ -3873,11 +3895,13 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             if (loaded == null)
             {
                 loaded = PluginCenterSettings.CreateDefaults();
+                loaded.Language = NormalizeLanguage(loaded.Language);
                 SaveSettingsWithBackup(loaded, createBackup: false);
             }
             else
             {
                 loaded.Normalize();
+                loaded.Language = NormalizeLanguage(loaded.Language);
             }
 
             CachedSettings = loaded;
@@ -3892,6 +3916,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         {
             if (s == null) return;
             s.Normalize();
+            s.Language = NormalizeLanguage(s.Language);
             string path = GetSettingsFilePath();
             string backupsDir = GetPluginBackupsDir(GitHubRepoName);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -3965,46 +3990,307 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
     }
 
     // =========================================================================
-    // I18N (8 LANGUAGES + CUSTOM)
+    // I18N (8 LANGUAGES + CUSTOM + OS AUTO-DETECTION + MULTILINGUAL GUI)
     // =========================================================================
+    protected virtual string GetOsCultureName()
+    {
+        try
+        {
+            var ui = CultureInfo.CurrentUICulture;
+            if (ui != null && !string.IsNullOrEmpty(ui.Name)) return ui.Name;
+            var inst = CultureInfo.InstalledUICulture;
+            if (inst != null && !string.IsNullOrEmpty(inst.Name)) return inst.Name;
+        }
+        catch { }
+        return "en";
+    }
+
+    protected string DetectSystemLanguage()
+    {
+        string raw = (GetOsCultureName() ?? "").Trim().ToLowerInvariant().Replace("_", "-");
+        if (string.IsNullOrEmpty(raw)) return "en";
+        if (raw == "de" || raw.StartsWith("de-")) return "de";
+        if (raw == "en" || raw.StartsWith("en-")) return "en";
+        if (raw == "es" || raw.StartsWith("es-")) return "es";
+        if (raw == "fr" || raw.StartsWith("fr-")) return "fr";
+        if (raw == "pt" || raw.StartsWith("pt-")) return "pt-br";
+        if (raw == "tr" || raw.StartsWith("tr-")) return "tr";
+        if (raw == "nl" || raw.StartsWith("nl-")) return "nl";
+        if (raw == "pl" || raw.StartsWith("pl-")) return "pl";
+        return "en";
+    }
+
+    protected string ResolveGuiLanguage(string lang)
+    {
+        string normalized = NormalizeLanguage(lang);
+        return normalized == "custom" ? "en" : normalized;
+    }
+
+    private static int GetGuiLangIndex(string lang)
+    {
+        if (string.IsNullOrEmpty(lang)) return 1;
+        switch (lang.Trim().ToLowerInvariant())
+        {
+            case "de": return 0;
+            case "en": return 1;
+            case "es": return 2;
+            case "fr": return 3;
+            case "pt-br": return 4;
+            case "tr": return 5;
+            case "nl": return 6;
+            case "pl": return 7;
+            default: return 1;
+        }
+    }
+
+    // [0]=de, [1]=en, [2]=es, [3]=fr, [4]=pt-br, [5]=tr, [6]=nl, [7]=pl
+    private static readonly Dictionary<string, string[]> GuiTexts = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        // Header, Nav & Footer
+        ["hdr_title"] = new[] { "Streamer.bot Plugin Center", "Streamer.bot Plugin Center", "Streamer.bot Plugin Center", "Streamer.bot Plugin Center", "Streamer.bot Plugin Center", "Streamer.bot Plugin Center", "Streamer.bot Plugin Center", "Streamer.bot Plugin Center" },
+        ["win_title_fmt"] = new[] { "Plugin Center Einstellungen — v{0} ({1})", "Plugin Center Settings — v{0} ({1})", "Ajustes de Plugin Center — v{0} ({1})", "Paramètres Plugin Center — v{0} ({1})", "Configurações Plugin Center — v{0} ({1})", "Plugin Center Ayarları — v{0} ({1})", "Plugin Center Instellingen — v{0} ({1})", "Ustawienia Plugin Center — v{0} ({1})" },
+        ["hdr_chan_dev"] = new[] { "DEV", "DEV", "DEV", "DEV", "DEV", "DEV", "DEV", "DEV" },
+        ["hdr_chan_stable"] = new[] { "STABLE", "STABLE", "STABLE", "STABLE", "STABLE", "STABLE", "STABLE", "STABLE" },
+        ["hdr_cat_loading"] = new[] { "Katalog wird geladen...", "Loading catalog...", "Cargando catálogo...", "Chargement du catalogue...", "Carregando catálogo...", "Katalog yükleniyor...", "Catalogus laden...", "Ładowanie katalogu..." },
+        ["nav_0"] = new[] { "1. Plugin Center", "1. Plugin Center", "1. Plugin Center", "1. Plugin Center", "1. Plugin Center", "1. Plugin Center", "1. Plugin Center", "1. Plugin Center" },
+        ["nav_1"] = new[] { "2. Details & Aktionen", "2. Details & Actions", "2. Detalles y Acciones", "2. Détails & Actions", "2. Detalhes e Ações", "2. Ayrıntılar ve İşlemler", "2. Details & Acties", "2. Szczegóły i Akcje" },
+        ["nav_2"] = new[] { "3. Sprache & Texte", "3. Language & Texts", "3. Idioma y Textos", "3. Langue & Textes", "3. Idioma e Textos", "3. Dil ve Metinler", "3. Taal & Teksten", "3. Język i Teksty" },
+        ["nav_3"] = new[] { "4. Update & Kanal", "4. Update & Channel", "4. Actualización y Canal", "4. Mise à jour & Canal", "4. Atualização e Canal", "4. Güncelleme ve Kanal", "4. Update & Kanaal", "4. Aktualizacja i Kanał" },
+        ["nav_4"] = new[] { "5. System & Status", "5. System & Status", "5. Sistema y Estado", "5. Système & Statut", "5. Sistema e Status", "5. Sistem ve Durum", "5. Systeem & Status", "5. System i Status" },
+        ["nav_5"] = new[] { "6. Changelog", "6. Changelog", "6. Historial", "6. Changelog", "6. Changelog", "6. Değişiklikler", "6. Changelog", "6. Zmiany" },
+        ["btn_defaults"] = new[] { "↺ Standardwerte", "↺ Defaults", "↺ Predeterminados", "↺ Par défaut", "↺ Padrões", "↺ Varsayılanlar", "↺ Standaard", "↺ Domyślne" },
+        ["btn_close"] = new[] { "Schließen", "Close", "Cerrar", "Fermer", "Fechar", "Kapat", "Sluiten", "Zamknij" },
+        ["btn_save"] = new[] { "💾 Speichern", "💾 Save", "💾 Guardar", "💾 Enregistrer", "💾 Salvar", "💾 Kaydet", "💾 Opslaan", "💾 Zapisz" },
+        ["status_ready"] = new[] { "Bereit", "Ready", "Listo", "Prêt", "Pronto", "Hazır", "Gereed", "Gotowe" },
+        ["status_saved"] = new[] { "💾 Gespeichert • {0}", "💾 Saved • {0}", "💾 Guardado • {0}", "💾 Enregistré • {0}", "💾 Salvo • {0}", "💾 Kaydedildi • {0}", "💾 Opgeslagen • {0}", "💾 Zapisano • {0}" },
+        ["status_reloaded"] = new[] { "🔄 settings.json neu geladen.", "🔄 Reloaded settings.json.", "🔄 settings.json recargado.", "🔄 settings.json rechargé.", "🔄 settings.json recarregado.", "🔄 settings.json yenilendi.", "🔄 settings.json herladen.", "🔄 Przeładowano settings.json." },
+        ["status_defaults_saved"] = new[] { "↺ Standardwerte wiederhergestellt & gespeichert.", "↺ Defaults restored & saved.", "↺ Predeterminados restaurados y guardados.", "↺ Valeurs par défaut rétablies et enregistrées.", "↺ Padrões restaurados e salvos.", "↺ Varsayılanlar geri yüklendi ve kaydedildi.", "↺ Standaardwaarden hersteld en opgeslagen.", "↺ Przywrócono i zapisano domyślne." },
+        ["msg_defaults_title"] = new[] { "Standardwerte", "Defaults", "Valores predeterminados", "Valeurs par défaut", "Padrões", "Varsayılanlar", "Standaardwaarden", "Wartości domyślne" },
+        ["msg_defaults_confirm"] = new[] { "Alle Einstellungen auf Standardwerte zurücksetzen?", "Reset all settings to default values?", "¿Restablecer todos los ajustes a los valores predeterminados?", "Réinitialiser tous les paramètres aux valeurs par défaut ?", "Redefinir todas as configurações para os padrões?", "Tüm ayarlar varsayılan değerlere sıfırlansın mı?", "Alle instellingen terugzetten naar standaardwaarden?", "Zresetować wszystkie ustawienia do wartości domyślnych?" },
+
+        // Tab 1: Plugin Center & Sub-Tabs
+        ["t1_sub_catalog"] = new[] { "📦 Plugin-Katalog & Lokal", "📦 Plugin Catalog & Local", "📦 Catálogo y Local", "📦 Catalogue & Local", "📦 Catálogo e Local", "📦 Eklenti Kataloğu ve Yerel", "📦 Plugincatalogus & Lokaal", "📦 Katalog i Lokalne" },
+        ["t1_sub_sources"] = new[] { "🌐 Sources / Katalog", "🌐 Sources / Catalog", "🌐 Fuentes / Catálogo", "🌐 Sources / Catalogue", "🌐 Fontes / Catálogo", "🌐 Kaynaklar / Katalog", "🌐 Bronnen / Catalogus", "🌐 Źródła / Katalog" },
+        ["subtab_vars"] = new[] { "🔧 Erweitert (Variablen)", "🔧 Advanced (Variables)", "🔧 Avanzado (Variables)", "🔧 Avancé (Variables)", "🔧 Avançado (Variáveis)", "🔧 Gelişmiş (Değişkenler)", "🔧 Geavanceerd (Variabelen)", "🔧 Zaawansowane (Zmienne)" },
+        ["t1_chan_lbl"] = new[] { "Kanal:", "Channel:", "Canal:", "Canal :", "Canal:", "Kanal:", "Kanaal:", "Kanał:" },
+        ["t1_autoclose"] = new[] { "Auto-Close (Self)", "Auto-Close (Self)", "Auto-cerrar (Self)", "Auto-fermer (Self)", "Auto-fechar (Self)", "Otomatik Kapat (Self)", "Auto-sluiten (Self)", "Auto-zamykanie (Self)" },
+        ["t1_btn_check"] = new[] { "🔄 Prüfen", "🔄 Check", "🔄 Comprobar", "🔄 Vérifier", "🔄 Verificar", "🔄 Kontrol", "🔄 Controleren", "🔄 Sprawdź" },
+        ["t1_ph_search"] = new[] { "🔍 Suchen...", "🔍 Search...", "🔍 Buscar...", "🔍 Rechercher...", "🔍 Pesquisar...", "🔍 Ara...", "🔍 Zoeken...", "🔍 Szukaj..." },
+        ["t1_btn_add_src"] = new[] { "➕ Quelle hinzufügen", "➕ Add Source", "➕ Añadir fuente", "➕ Ajouter source", "➕ Adicionar fonte", "➕ Kaynak Ekle", "➕ Bron toevoegen", "➕ Dodaj źródło" },
+        ["t1_btn_add_inst"] = new[] { "⬇️ Laden & installieren", "⬇️ Fetch & Install", "⬇️ Cargar e instalar", "⬇️ Charger & installer", "⬇️ Baixar e instalar", "⬇️ İndir ve Kur", "⬇️ Laden & installeren", "⬇️ Pobierz i zainstaluj" },
+        ["t1_ph_url"] = new[] { "https://github.com/owner/repo oder https://github.com/owner", "https://github.com/owner/repo or https://github.com/owner", "https://github.com/owner/repo o https://github.com/owner", "https://github.com/owner/repo ou https://github.com/owner", "https://github.com/owner/repo ou https://github.com/owner", "https://github.com/owner/repo veya https://github.com/owner", "https://github.com/owner/repo of https://github.com/owner", "https://github.com/owner/repo lub https://github.com/owner" },
+        ["t1_ph_tok"] = new[] { "🔑 GitHub-Token (optional)", "🔑 GitHub Token (optional)", "🔑 Token GitHub (opcional)", "🔑 Jeton GitHub (optionnel)", "🔑 Token GitHub (opcional)", "🔑 GitHub Tokeni (isteğe bağlı)", "🔑 GitHub-token (optioneel)", "🔑 Token GitHub (opcjonalny)" },
+        ["t1_src_title"] = new[] { "🌐 BENUTZERDEFINIERTE QUELLEN & OWNER-KATALOGE", "🌐 CUSTOM SOURCES & OWNER CATALOGS", "🌐 FUENTES PERSONALIZADAS Y CATÁLOGOS", "🌐 SOURCES PERSONNALISÉES & CATALOGUES", "🌐 FONTES PERSONALIZADAS E CATÁLOGOS", "🌐 ÖZEL KAYNAKLAR VE SAHİP KATALOGLARI", "🌐 AANGEPASTE BRONNEN & CATALOGI", "🌐 WŁASNE ŹRÓDŁA I KATALOGI" },
+        ["t1_src_rescan_all"] = new[] { "🔄 Alle Quellen neu scannen", "🔄 Rescan All Sources", "🔄 Re-escanear todas las fuentes", "🔄 Rescanner toutes les sources", "🔄 Re-escanear todas as fontes", "🔄 Tüm Kaynakları Yeniden Tara", "🔄 Alle bronnen opnieuw scannen", "🔄 Przeskanuj wszystkie źródła" },
+        ["t1_src_list"] = new[] { "📋 GESPEICHERTE CUSTOM SOURCES", "📋 SAVED CUSTOM SOURCES", "📋 FUENTES PERSONALIZADAS GUARDADAS", "📋 SOURCES PERSONNALISÉES ENREGISTRÉES", "📋 FONTES PERSONALIZADAS SALVAS", "📋 KAYITLI ÖZEL KAYNAKLAR", "📋 OPGESLAGEN AANGEPASTE BRONNEN", "📋 ZAPISANE WŁASNE ŹRÓDŁA" },
+        ["t1_src_rm_tok"] = new[] { "Beim Entfernen auch das zugehörige GitHub-Token (DPAPI) löschen", "Also delete associated GitHub token (DPAPI) on removal", "Eliminar también el token de GitHub (DPAPI) asociado", "Supprimer aussi le jeton GitHub (DPAPI) associé", "Também excluir o token GitHub (DPAPI) associado", "Kaldırırken ilişkili GitHub tokenini (DPAPI) de sil", "Ook bijbehorend GitHub-token (DPAPI) verwijderen", "Usuń także powiązany token GitHub (DPAPI)" },
+        ["t1_src_rescan"] = new[] { "🔄 Quelle neu scannen", "🔄 Rescan Source", "🔄 Re-escanear fuente", "🔄 Rescanner la source", "🔄 Re-escanear fonte", "🔄 Kaynağı Yeniden Tara", "🔄 Bron opnieuw scannen", "🔄 Przeskanuj źródło" },
+        ["t1_src_open_gh"] = new[] { "🌐 Auf GitHub öffnen", "🌐 Open on GitHub", "🌐 Abrir en GitHub", "🌐 Ouvrir sur GitHub", "🌐 Abrir no GitHub", "🌐 GitHub'da Aç", "🌐 Openen op GitHub", "🌐 Otwórz na GitHub" },
+        ["t1_src_remove"] = new[] { "🗑️ Quelle entfernen", "🗑️ Remove Source", "🗑️ Eliminar fuente", "🗑️ Supprimer la source", "🗑️ Remover fonte", "🗑️ Kaynağı Kaldır", "🗑️ Bron verwijderen", "🗑️ Usuń źródło" },
+
+        // Variables Sub-Tab
+        ["var_btn_reload"] = new[] { "🔄 Live laden", "🔄 Reload Live", "🔄 Recargar", "🔄 Recharger", "🔄 Recarregar", "🔄 Yenile", "🔄 Herladen", "🔄 Odśwież" },
+        ["var_edit_title"] = new[] { "🔧 VARIABLE BEARBEITEN", "🔧 EDIT VARIABLE", "🔧 EDITAR VARIABLE", "🔧 MODIFIER LA VARIABLE", "🔧 EDITAR VARIÁVEL", "🔧 DEĞİŞKENİ DÜZENLE", "🔧 VARIABELE BEWERKEN", "🔧 EDYTUJ ZMIENNĄ" },
+        ["var_btn_apply"] = new[] { "💾 Setzen", "💾 Set", "💾 Aplicar", "💾 Définir", "💾 Definir", "💾 Ayarla", "💾 Instellen", "💾 Ustaw" },
+        ["var_btn_reset"] = new[] { "↺ Default", "↺ Default", "↺ Predet.", "↺ Défaut", "↺ Padrão", "↺ Varsayılan", "↺ Standaard", "↺ Domyślna" },
+        ["var_btn_unset"] = new[] { "🗑 Löschen", "🗑 Delete", "🗑 Eliminar", "🗑 Supprimer", "🗑 Excluir", "🗑 Sil", "🗑 Verwijderen", "🗑 Usuń" },
+        ["var_custom_title"] = new[] { "➕ FREIE GLOBAL-VARIABLE SETZEN", "➕ SET CUSTOM GLOBAL VARIABLE", "➕ ESTABLECER VARIABLE GLOBAL LIBRE", "➕ DÉFINIR UNE VARIABLE GLOBALE LIBRE", "➕ DEFINIR VARIÁVEL GLOBAL LIVRE", "➕ ÖZEL GENEL DEĞİŞKEN AYARLA", "➕ VRIJE GLOBALE VARIABELE INSTELLEN", "➕ USTAW DOWOLNĄ ZMIENNĄ GLOBALNĄ" },
+        ["var_custom_apply"] = new[] { "➕ Speichern", "➕ Save", "➕ Guardar", "➕ Enregistrer", "➕ Salvar", "➕ Kaydet", "➕ Opslaan", "➕ Zapisz" },
+
+        // Tab 2: Details & Actions
+        ["t2_list_title"] = new[] { "📋 PLUGINS (ÖFFENTLICH & PRIVAT)", "📋 PLUGINS (PUBLIC & PRIVATE)", "📋 PLUGINS (PÚBLICOS Y PRIVADOS)", "📋 PLUGINS (PUBLICS & PRIVÉS)", "📋 PLUGINS (PÚBLICOS E PRIVADOS)", "📋 EKLENTİLER (GENEL VE ÖZEL)", "📋 PLUGINS (PUBLIEK & PRIVÉ)", "📋 WTYCZKI (PUBLICZNE I PRYWATNE)" },
+        ["t2_actions_title"] = new[] { "⚡ AKTIONEN & KANAL-STEUERUNG", "⚡ ACTIONS & CHANNEL CONTROLS", "⚡ ACCIONES Y CONTROL DE CANAL", "⚡ ACTIONS & CONTRÔLE DU CANAL", "⚡ AÇÕES E CONTROLE DE CANAL", "⚡ İŞLEMLER VE KANAL KONTROLÜ", "⚡ ACTIES & KANAALBEHEER", "⚡ AKCJE I STEROWANIE KANAŁEM" },
+        ["t2_inst_stable"] = new[] { "⬇️ Installieren (Stable import.sb)", "⬇️ Install (Stable import.sb)", "⬇️ Instalar (Stable import.sb)", "⬇️ Installer (Stable import.sb)", "⬇️ Instalar (Stable import.sb)", "⬇️ Kur (Stable import.sb)", "⬇️ Installeren (Stable import.sb)", "⬇️ Zainstaluj (Stable import.sb)" },
+        ["t2_inst_dev"] = new[] { "🧪 Installieren (DEV import.sb)", "🧪 Install (DEV import.sb)", "🧪 Instalar (DEV import.sb)", "🧪 Installer (DEV import.sb)", "🧪 Instalar (DEV import.sb)", "🧪 Kur (DEV import.sb)", "🧪 Installeren (DEV import.sb)", "🧪 Zainstaluj (DEV import.sb)" },
+        ["t2_update"] = new[] { "⚡ Update laden (update.sb)", "⚡ Download Update (update.sb)", "⚡ Descargar actualización (update.sb)", "⚡ Télécharger mise à jour (update.sb)", "⚡ Baixar atualização (update.sb)", "⚡ Güncellemeyi İndir (update.sb)", "⚡ Update downloaden (update.sb)", "⚡ Pobierz aktualizację (update.sb)" },
+        ["t2_switch_dev"] = new[] { "⇄ Auf DEV wechseln & laden", "⇄ Switch to DEV & Download", "⇄ Cambiar a DEV y descargar", "⇄ Passer à DEV & télécharger", "⇄ Mudar para DEV e baixar", "⇄ DEV'e Geç ve İndir", "⇄ Naar DEV schakelen & downloaden", "⇄ Przełącz na DEV i pobierz" },
+        ["t2_switch_stable"] = new[] { "↩️ Rollback auf Stable & laden", "↩️ Rollback to Stable & Download", "↩️ Volver a Stable y descargar", "↩️ Revenir à Stable & télécharger", "↩️ Reverter para Stable e baixar", "↩️ Stable'a Geri Dön ve İndir", "↩️ Terug naar Stable & downloaden", "↩️ Przywróć Stable i pobierz" },
+        ["t2_open_gui"] = new[] { "⚙️ Plugin-Settings öffnen", "⚙️ Open Plugin Settings", "⚙️ Abrir ajustes del plugin", "⚙️ Ouvrir paramètres du plugin", "⚙️ Abrir configurações do plugin", "⚙️ Eklenti Ayarlarını Aç", "⚙️ Plugininstellingen openen", "⚙️ Otwórz ustawienia wtyczki" },
+        ["t2_open_dir"] = new[] { "📂 Plugin-Ordner", "📂 Plugin Folder", "📂 Carpeta Plugin", "📂 Dossier Plugin", "📂 Pasta do Plugin", "📂 Eklenti Klasörü", "📂 Pluginmap", "📂 Folder wtyczki" },
+        ["t2_open_gh"] = new[] { "🌐 GitHub öffnen", "🌐 Open GitHub", "🌐 Abrir GitHub", "🌐 Ouvrir GitHub", "🌐 Abrir GitHub", "🌐 GitHub'ı Aç", "🌐 GitHub openen", "🌐 Otwórz GitHub" },
+        ["t2_uninst_title"] = new[] { "🗑️ DEINSTALLATION & LOKALE REINSTALLATION", "🗑️ UNINSTALL & LOCAL REINSTALL", "🗑️ DESINSTALACIÓN Y REINSTALACIÓN LOCAL", "🗑️ DÉSINSTALLATION & RÉINSTALLATION LOCALE", "🗑️ DESINSTALAÇÃO E REINSTALAÇÃO LOCAL", "🗑️ KALDIRMA VE YEREL YENİDEN KURULUM", "🗑️ VERWIJDEREN & LOKAAL HERINSTALLEREN", "🗑️ ODINSTALOWANIE I LOKALNA REINSTALACJA" },
+        ["t2_reinst_local"] = new[] { "♻️ Lokal reinstallieren (ohne Download)", "♻️ Reinstall Locally (No Download)", "♻️ Reinstalar localmente (sin descarga)", "♻️ Réinstaller localement (sans téléchargement)", "♻️ Reinstalar localmente (sem download)", "♻️ Yerel Yeniden Kur (İndirmesiz)", "♻️ Lokaal herinstalleren (zonder download)", "♻️ Reinstaluj lokalnie (bez pobierania)" },
+        ["t2_uninst_keep"] = new[] { "🗑️ Aus Streamer.bot entfernen (Ordner behalten)", "🗑️ Remove from Streamer.bot (Keep Folder)", "🗑️ Quitar de Streamer.bot (mantener carpeta)", "🗑️ Retirer de Streamer.bot (garder le dossier)", "🗑️ Remover do Streamer.bot (manter pasta)", "🗑️ Streamer.bot'tan Kaldır (Klasörü Koru)", "🗑️ Uit Streamer.bot verwijderen (map behouden)", "🗑️ Usuń ze Streamer.bot (zachowaj folder)" },
+        ["t2_uninst_full"] = new[] { "🔥 Vollständig deinstallieren (inkl. Ordner)", "🔥 Uninstall Completely (Incl. Folder)", "🔥 Desinstalar por completo (incl. carpeta)", "🔥 Désinstaller complètement (dossier inclus)", "🔥 Desinstalar completamente (incl. pasta)", "🔥 Tamamen Kaldır (Klasör Dahil)", "🔥 Volledig verwijderen (incl. map)", "🔥 Odinstaluj całkowicie (z folderem)" },
+        ["t2_tok_title"] = new[] { "🔑 PLUGIN-SPEZIFISCHES GITHUB-TOKEN (FÜR PRIVATE REPOS)", "🔑 PLUGIN-SPECIFIC GITHUB TOKEN (FOR PRIVATE REPOS)", "🔑 TOKEN DE GITHUB DEL PLUGIN (REPOS PRIVADOS)", "🔑 JETON GITHUB DU PLUGIN (DÉPÔTS PRIVÉS)", "🔑 TOKEN GITHUB DO PLUGIN (REPOS PRIVADOS)", "🔑 EKLENTİYE ÖZEL GITHUB TOKENİ (ÖZEL DEPOLAR)", "🔑 PLUGIN-SPECIFIEK GITHUB-TOKEN (PRIVÉ-REPOS)", "🔑 TOKEN GITHUB WTYCZKI (PRYWATNE REPO)" },
+        ["t2_tok_hint"] = new[] { "Speichert ein eigenes Fine-Grained Token (DPAPI-verschlüsselt) direkt in plugins\\<repo>\\data\\github_token.txt.", "Saves a dedicated fine-grained token (DPAPI-encrypted) directly in plugins\\<repo>\\data\\github_token.txt.", "Guarda un token dedicado (cifrado DPAPI) en plugins\\<repo>\\data\\github_token.txt.", "Enregistre un jeton dédié (chiffré DPAPI) dans plugins\\<repo>\\data\\github_token.txt.", "Salva um token dedicado (criptografado DPAPI) em plugins\\<repo>\\data\\github_token.txt.", "Özel bir tokeni (DPAPI şifreli) plugins\\<repo>\\data\\github_token.txt içine kaydeder.", "Slaat een eigen token (DPAPI-versleuteld) op in plugins\\<repo>\\data\\github_token.txt.", "Zapisuje dedykowany token (szyfrowany DPAPI) w plugins\\<repo>\\data\\github_token.txt." },
+        ["t2_tok_save"] = new[] { "🔒 Für Plugin speichern", "🔒 Save for Plugin", "🔒 Guardar para plugin", "🔒 Enregistrer pour plugin", "🔒 Salvar para plugin", "🔒 Eklenti İçin Kaydet", "🔒 Opslaan voor plugin", "🔒 Zapisz dla wtyczki" },
+
+        // Tab 3: Language & Texts
+        ["lang_lbl"] = new[] { "🌐 Aktive Sprache:", "🌐 Active Language:", "🌐 Idioma activo:", "🌐 Langue active :", "🌐 Idioma ativo:", "🌐 Aktif Dil:", "🌐 Actieve taal:", "🌐 Aktywny język:" },
+        ["lang_btn_tpl"] = new[] { "📋 Vorlage in Custom übernehmen", "📋 Copy Template to Custom", "📋 Copiar plantilla a Custom", "📋 Copier modèle vers Custom", "📋 Copiar modelo para Custom", "📋 Şablonu Özele Kopyala", "📋 Sjabloon naar Custom kopiëren", "📋 Kopiuj szablon do Custom" },
+        ["lang_btn_reset"] = new[] { "↺ Zurücksetzen", "↺ Reset", "↺ Restablecer", "↺ Réinitialiser", "↺ Redefinir", "↺ Sıfırla", "↺ Resetten", "↺ Resetuj" },
+        ["lang_btn_all"] = new[] { "🌍 Sprache in alle Plugins übernehmen", "🌍 Apply Language to All Plugins", "🌍 Aplicar idioma a todos los plugins", "🌍 Appliquer la langue à tous les plugins", "🌍 Aplicar idioma a todos os plugins", "🌍 Dili Tüm Eklentilere Uygula", "🌍 Taal toepassen op alle plugins", "🌍 Zastosuj język do wszystkich wtyczek" },
+        ["lang_all_hint"] = new[] { "Übernimmt die gewählte Sprache in alle lokal installierten sbot_*-Plugins (settings.json inkl. Backup & Global-Variable).", "Applies the selected language to all locally installed sbot_* plugins (settings.json with backup & global variable).", "Aplica el idioma seleccionado a todos los plugins sbot_* instalados (settings.json con copia y variable global).", "Applique la langue sélectionnée à tous les plugins sbot_* installés (settings.json avec sauvegarde et variable globale).", "Aplica o idioma selecionado a todos os plugins sbot_* instalados (settings.json com backup e variável global).", "Seçilen dili yerel olarak kurulu tüm sbot_* eklentilerine uygular (yedekli settings.json ve genel değişken).", "Past de gekozen taal toe op alle lokaal geïnstalleerde sbot_*-plugins (settings.json met back-up & globale variabele).", "Stosuje wybrany język do wszystkich lokalnie zainstalowanych wtyczek sbot_* (settings.json z kopią i zmienną globalną)." },
+        ["lang_edit_key"] = new[] { "Text bearbeiten: {0}", "Edit text: {0}", "Editar texto: {0}", "Modifier le texte : {0}", "Editar texto: {0}", "Metni düzenle: {0}", "Tekst bewerken: {0}", "Edytuj tekst: {0}" },
+        ["lang_placeholders"] = new[] { "Klickbare Platzhalter:", "Clickable placeholders:", "Marcadores clicables:", "Variables cliquables :", "Marcadores clicáveis:", "Tıklanabilir yer tutucular:", "Klikbare tijdelijke aanduidingen:", "Klikalne znaczniki:" },
+        ["lang_preview"] = new[] { "Live-Chat-Vorschau:", "Live Chat Preview:", "Vista previa del chat:", "Aperçu du chat en direct :", "Prévia do chat ao vivo:", "Canlı Sohbet Önizlemesi:", "Live chatvoorbeeld:", "Podgląd czatu na żywo:" },
+
+        // Tab 4: Update & Channel
+        ["upd_chan_title"] = new[] { "📡 UPDATE-KANAL & AUTOMATIK (PLUGIN CENTER)", "📡 UPDATE CHANNEL & AUTOMATION (PLUGIN CENTER)", "📡 CANAL DE ACTUALIZACIÓN (PLUGIN CENTER)", "📡 CANAL DE MISE À JOUR (PLUGIN CENTER)", "📡 CANAL DE ATUALIZAÇÃO (PLUGIN CENTER)", "📡 GÜNCELLEME KANALI (PLUGIN CENTER)", "📡 UPDATEKANAAL & AUTOMATISERING (PLUGIN CENTER)", "📡 KANAŁ AKTUALIZACJI (PLUGIN CENTER)" },
+        ["upd_stable_radio"] = new[] { "Stable — Geprüfte GitHub Releases (empfohlen)", "Stable — Verified GitHub Releases (recommended)", "Stable — Lanzamientos verificados (recomendado)", "Stable — Releases GitHub vérifiées (recommandé)", "Stable — Releases verificados (recomendado)", "Stable — Doğrulanmış GitHub Sürümleri (önerilen)", "Stable — Geverifieerde GitHub Releases (aanbevolen)", "Stable — Zweryfikowane wydania GitHub (zalecane)" },
+        ["upd_dev_radio"] = new[] { "Dev — Aktuellster dev-Branch (frühe Features)", "Dev — Latest dev branch (early features)", "Dev — Última rama dev (funciones anticipadas)", "Dev — Dernière branche dev (fonctionnalités anticipées)", "Dev — Branch dev mais recente (recursos antecipados)", "Dev — En son dev dalı (erken özellikler)", "Dev — Nieuwste dev-branch (vroege functies)", "Dev — Najnowsza gałąź dev (wczesne funkcje)" },
+        ["upd_auto_chk"] = new[] { "Automatische 24h-Update-Prüfung aktivieren", "Enable automatic 24h update check", "Activar comprobación automática cada 24h", "Activer la vérification automatique toutes les 24h", "Ativar verificação automática a cada 24h", "Otomatik 24 saatlik güncelleme kontrolünü etkinleştir", "Automatische 24u-updatecontrole inschakelen", "Włącz automatyczne sprawdzanie aktualizacji co 24h" },
+        ["upd_notify_chk"] = new[] { "Bei verfügbarem Update im Chat benachrichtigen", "Notify in chat when an update is available", "Notificar en el chat si hay actualización", "Notifier dans le chat si une mise à jour est disponible", "Notificar no chat quando houver atualização", "Güncelleme olduğunda sohbette bildir", "Melden in chat bij beschikbare update", "Powiadamiaj na czacie o dostępnej aktualizacji" },
+        ["upd_tok_title"] = new[] { "🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)", "🔑 GITHUB TOKEN (OPTIONAL, DPAPI-ENCRYPTED)", "🔑 TOKEN DE GITHUB (OPCIONAL, CIFRADO DPAPI)", "🔑 JETON GITHUB (OPTIONNEL, CHIFFRÉ DPAPI)", "🔑 TOKEN GITHUB (OPCIONAL, CRIPTOGRAFADO DPAPI)", "🔑 GITHUB TOKENİ (İSTEĞE BAĞLI, DPAPI ŞİFRELİ)", "🔑 GITHUB-TOKEN (OPTIONEEL, DPAPI-VERSLEUTELD)", "🔑 TOKEN GITHUB (OPCJONALNY, SZYFROWANY DPAPI)" },
+        ["upd_tok_save"] = new[] { "🔒 Token verschlüsselt speichern", "🔒 Save Encrypted Token", "🔒 Guardar token cifrado", "🔒 Enregistrer le jeton chiffré", "🔒 Salvar token criptografado", "🔒 Şifreli Tokeni Kaydet", "🔒 Token versleuteld opslaan", "🔒 Zapisz zaszyfrowany token" },
+        ["upd_tok_clear"] = new[] { "🗑️ Entfernen", "🗑️ Remove", "🗑️ Eliminar", "🗑️ Supprimer", "🗑️ Remover", "🗑️ Kaldır", "🗑️ Verwijderen", "🗑️ Usuń" },
+        ["upd_ctrl_title"] = new[] { "🚀 UPDATE-STEUERUNG", "🚀 UPDATE CONTROLS", "🚀 CONTROL DE ACTUALIZACIONES", "🚀 CONTRÔLE DES MISES À JOUR", "🚀 CONTROLE DE ATUALIZAÇÕES", "🚀 GÜNCELLEME KONTROLÜ", "🚀 UPDATEBEHEER", "🚀 STEROWANIE AKTUALIZACJĄ" },
+        ["upd_installed_lbl"] = new[] { "Installierte Version:", "Installed Version:", "Versión instalada:", "Version installée :", "Versão instalada:", "Yüklü Sürüm:", "Geïnstalleerde versie:", "Zainstalowana wersja:" },
+        ["upd_remote_checking"] = new[] { "Remote-Version: wird geprüft...", "Remote Version: checking...", "Versión remota: comprobando...", "Version distante : vérification...", "Versão remota: verificando...", "Uzak Sürüm: kontrol ediliyor...", "Remote versie: controleren...", "Wersja zdalna: sprawdzanie..." },
+        ["upd_remote_unreach"] = new[] { "Remote-Version: nicht erreichbar", "Remote Version: unreachable", "Versión remota: inaccesible", "Version distante : inaccessible", "Versão remota: inacessível", "Uzak Sürüm: ulaşılamıyor", "Remote versie: onbereikbaar", "Wersja zdalna: nieosiągalna" },
+        ["upd_remote_fmt"] = new[] { "Remote-Version: {0}", "Remote Version: {0}", "Versión remota: {0}", "Version distante : {0}", "Versão remota: {0}", "Uzak Sürüm: {0}", "Remote versie: {0}", "Wersja zdalna: {0}" },
+        ["upd_status_checking"] = new[] { "Verbinde mit GitHub...", "Connecting to GitHub...", "Conectando con GitHub...", "Connexion à GitHub...", "Conectando ao GitHub...", "GitHub'a bağlanılıyor...", "Verbinden met GitHub...", "Łączenie z GitHub..." },
+        ["upd_status_outdated"] = new[] { "Update verfügbar! Klicke auf 'Update herunterladen'.", "Update available! Click 'Download Update'.", "¡Actualización disponible! Haz clic en 'Descargar actualización'.", "Mise à jour disponible ! Cliquez sur 'Télécharger'.", "Atualização disponível! Clique em 'Baixar atualização'.", "Güncelleme mevcut! 'Güncellemeyi İndir'e tıklayın.", "Update beschikbaar! Klik op 'Update downloaden'.", "Dostępna aktualizacja! Kliknij 'Pobierz aktualizację'." },
+        ["upd_status_ok"] = new[] { "Plugin Center ist auf dem neuesten Stand.", "Plugin Center is up to date.", "Plugin Center está actualizado.", "Plugin Center est à jour.", "Plugin Center está atualizado.", "Plugin Center güncel.", "Plugin Center is up-to-date.", "Plugin Center jest aktualny." },
+        ["upd_btn_check"] = new[] { "🔍 Jetzt auf Update prüfen", "🔍 Check for Update Now", "🔍 Comprobar actualización ahora", "🔍 Vérifier les mises à jour", "🔍 Verificar atualização agora", "🔍 Şimdi Güncelleme Kontrol Et", "🔍 Nu op update controleren", "🔍 Sprawdź aktualizację teraz" },
+        ["upd_btn_dl"] = new[] { "⬇️ Update herunterladen (update.sb)", "⬇️ Download Update (update.sb)", "⬇️ Descargar actualización (update.sb)", "⬇️ Télécharger la mise à jour (update.sb)", "⬇️ Baixar atualização (update.sb)", "⬇️ Güncellemeyi İndir (update.sb)", "⬇️ Update downloaden (update.sb)", "⬇️ Pobierz aktualizację (update.sb)" },
+        ["upd_btn_rb"] = new[] { "↩️ Rollback auf neuestes Stable-Release", "↩️ Rollback to Latest Stable Release", "↩️ Volver a la última versión Stable", "↩️ Revenir à la dernière Stable", "↩️ Reverter para a última Stable", "↩️ Son Kararlı Sürüme Geri Dön", "↩️ Terugzetten naar laatste Stable", "↩️ Przywróć ostatnią wersję Stable" },
+        ["upd_btn_open"] = new[] { "📂 Updates-Ordner öffnen", "📂 Open Updates Folder", "📂 Abrir carpeta Updates", "📂 Ouvrir dossier Updates", "📂 Abrir pasta Updates", "📂 Güncelleme Klasörünü Aç", "📂 Updatemap openen", "📂 Otwórz folder aktualizacji" },
+
+        // Tab 5: System & Status
+        ["sys_live_title"] = new[] { "📡 LIVE-STATUS & WARTUNG (1s AUTO-REFRESH)", "📡 LIVE STATUS & MAINTENANCE (1s AUTO-REFRESH)", "📡 ESTADO EN VIVO Y MANTENIMIENTO (1s AUTO)", "📡 STATUT EN DIRECT & MAINTENANCE (1s AUTO)", "📡 STATUS AO VIVO E MANUTENÇÃO (1s AUTO)", "📡 CANLI DURUM VE BAKIM (1sn OTOMATİK)", "📡 LIVE STATUS & ONDERHOUD (1s AUTO)", "📡 STATUS NA ŻYWO I KONSERWACJA (1s AUTO)" },
+        ["sys_badge_ready"] = new[] { "BEREIT", "READY", "LISTO", "PRÊT", "PRONTO", "HAZIR", "GEREED", "GOTOWE" },
+        ["sys_btn_reload"] = new[] { "🔄 settings.json neu laden", "🔄 Reload settings.json", "🔄 Recargar settings.json", "🔄 Recharger settings.json", "🔄 Recarregar settings.json", "🔄 settings.json Yenile", "🔄 settings.json herladen", "🔄 Przeładuj settings.json" },
+        ["sys_btn_github"] = new[] { "🌐 GitHub öffnen", "🌐 Open GitHub", "🌐 Abrir GitHub", "🌐 Ouvrir GitHub", "🌐 Abrir GitHub", "🌐 GitHub'ı Aç", "🌐 GitHub openen", "🌐 Otwórz GitHub" },
+        ["sys_diag_title"] = new[] { "🛠️ DIAGNOSE, DEBUG & ABLAGE", "🛠️ DIAGNOSTICS, DEBUG & STORAGE", "🛠️ DIAGNÓSTICO, DEBUG Y ALMACENAMIENTO", "🛠️ DIAGNOSTIC, DEBUG & STOCKAGE", "🛠️ DIAGNÓSTICO, DEBUG E ARMAZENAMENTO", "🛠️ TANILAMA, HATA AYIKLAMA VE DEPOLAMA", "🛠️ DIAGNOSE, DEBUG & OPSLAG", "🛠️ DIAGNOSTYKA, DEBUG I PLIKI" },
+        ["sys_debug_chk"] = new[] { "Erweitertes Debug-Logging im Streamer.bot-Log aktivieren", "Enable verbose debug logging in Streamer.bot log", "Activar registro de depuración detallado en Streamer.bot", "Activer les logs de débogage détaillés dans Streamer.bot", "Ativar log de depuração detalhado no Streamer.bot", "Streamer.bot günlüğünde ayrıntılı hata ayıklamayı etkinleştir", "Uitgebreide debug-logging in Streamer.bot-log inschakelen", "Włącz szczegółowe logowanie debugowania w Streamer.bot" },
+        ["sys_uninst_lbl"] = new[] { "🗑️ Deinstallations-Verhalten (Actions/Commands/Timers):", "🗑️ Uninstall Behavior (Actions/Commands/Timers):", "🗑️ Comportamiento al desinstalar (Actions/Commands/Timers):", "🗑️ Comportement de désinstallation (Actions/Commands/Timers) :", "🗑️ Comportamento ao desinstalar (Actions/Commands/Timers):", "🗑️ Kaldırma Davranışı (Actions/Commands/Timers):", "🗑️ Verwijdergedrag (Actions/Commands/Timers):", "🗑️ Zachowanie przy odinstalowaniu (Actions/Commands/Timers):" },
+        ["sys_danger_title"] = new[] { "⚠️ GEFAHRENBEREICH (USER-VARIABLEN)", "⚠️ DANGER ZONE (USER VARIABLES)", "⚠️ ZONA DE PELIGRO (VARIABLES DE USUARIO)", "⚠️ ZONE DE DANGER (VARIABLES UTILISATEUR)", "⚠️ ZONA DE PERIGO (VARIÁVEIS DE USUÁRIO)", "⚠️ TEHLİKE BÖLGESİ (KULLANICI DEĞİŞKENLERİ)", "⚠️ GEVARENZONE (GEBRUIKERSVARIABELEN)", "⚠️ STREFA ZAGROŻENIA (ZMIENNE UŻYTKOWNIKA)" },
+        ["sys_del_uvars"] = new[] { "Bei Deinstallation auch technische User-Variablen löschen", "Also delete technical user variables on uninstall", "Eliminar también variables técnicas de usuario al desinstalar", "Supprimer aussi les variables utilisateur techniques à la désinstallation", "Também excluir variáveis técnicas de usuário ao desinstalar", "Kaldırırken teknik kullanıcı değişkenlerini de sil", "Ook technische gebruikersvariabelen verwijderen bij de-installatie", "Usuń także techniczne zmienne użytkownika przy odinstalowaniu" },
+        ["sys_del_uvars_hint"] = new[] { "User-Points & Währungen (points, rupees, coins, xp, rank, …) bleiben IMMER geschützt.", "User points & currencies (points, rupees, coins, xp, rank, …) ALWAYS remain protected.", "Los puntos y monedas (points, rupees, coins, xp, rank, …) SIEMPRE quedan protegidos.", "Les points et monnaies (points, rupees, coins, xp, rank, …) restent TOUJOURS protégés.", "Pontos e moedas (points, rupees, coins, xp, rank, …) permanecem SEMPRE protegidos.", "Kullanıcı puanları ve para birimleri (points, rupees, coins, xp, rank, …) HER ZAMAN korunur.", "Punten en valuta (points, rupees, coins, xp, rank, …) blijven ALTIJD beschermd.", "Punkty i waluty (points, rupees, coins, xp, rank, …) są ZAWSZE chronione." },
+        ["sys_btn_plugin_dir"] = new[] { "📂 Plugin-Ordner", "📂 Plugin Folder", "📂 Carpeta Plugin", "📂 Dossier Plugin", "📂 Pasta do Plugin", "📂 Eklenti Klasörü", "📂 Pluginmap", "📂 Folder wtyczki" },
+        ["sys_btn_data_dir"] = new[] { "📁 Data-Ordner", "📁 Data Folder", "📁 Carpeta Data", "📁 Dossier Data", "📁 Pasta Data", "📁 Veri Klasörü", "📁 Datamap", "📁 Folder Data" },
+        ["sys_btn_backups_dir"] = new[] { "🗂️ Backups-Ordner", "🗂️ Backups Folder", "🗂️ Carpeta Backups", "🗂️ Dossier Backups", "🗂️ Pasta Backups", "🗂️ Yedekler Klasörü", "🗂️ Back-upmap", "🗂️ Folder kopii" },
+        ["sys_btn_clear_cache"] = new[] { "📋 Katalog-Cache leeren", "📋 Clear Catalog Cache", "📋 Limpiar caché del catálogo", "📋 Vider le cache du catalogue", "📋 Limpar cache do catálogo", "📋 Katalog Önbelleğini Temizle", "📋 Cataloguscache wissen", "📋 Wyczyść pamięć katalogu" },
+
+        // Tab 6: Changelog
+        ["chg_btn_dev"] = new[] { "🧪 Dev-Commits", "🧪 Dev Commits", "🧪 Commits Dev", "🧪 Commits Dev", "🧪 Commits Dev", "🧪 Dev Commitleri", "🧪 Dev-commits", "🧪 Commity Dev" },
+        ["chg_btn_stable"] = new[] { "🏷️ Releases", "🏷️ Releases", "🏷️ Releases", "🏷️ Releases", "🏷️ Releases", "🏷️ Sürümler", "🏷️ Releases", "🏷️ Wydania" },
+        ["chg_btn_refresh"] = new[] { "🔄 Neu laden", "🔄 Refresh", "🔄 Actualizar", "🔄 Actualiser", "🔄 Atualizar", "🔄 Yenile", "🔄 Vernieuwen", "🔄 Odśwież" },
+        ["chg_btn_github"] = new[] { "🌐 Auf GitHub", "🌐 On GitHub", "🌐 En GitHub", "🌐 Sur GitHub", "🌐 No GitHub", "🌐 GitHub'da", "🌐 Op GitHub", "🌐 Na GitHub" },
+        ["chg_loading"] = new[] { "Lade GitHub-Verlauf...", "Loading GitHub history...", "Cargando historial de GitHub...", "Chargement de l'historique GitHub...", "Carregando histórico do GitHub...", "GitHub geçmişi yükleniyor...", "GitHub-geschiedenis laden...", "Ładowanie historii GitHub..." },
+        ["chg_loaded"] = new[] { "{0} Einträge ({1})", "{0} entries ({1})", "{0} entradas ({1})", "{0} entrées ({1})", "{0} entradas ({1})", "{0} kayıt ({1})", "{0} items ({1})", "{0} wpisów ({1})" }
+    };
+
+    protected string UiText(string key, string lang)
+    {
+        if (string.IsNullOrEmpty(key)) return "";
+        int idx = GetGuiLangIndex(ResolveGuiLanguage(lang));
+        string[] row;
+        if (GuiTexts.TryGetValue(key, out row) && row != null)
+        {
+            if (idx >= 0 && idx < row.Length && !string.IsNullOrEmpty(row[idx])) return row[idx];
+            if (row.Length > 1 && !string.IsNullOrEmpty(row[1])) return row[1];
+            if (row.Length > 0 && !string.IsNullOrEmpty(row[0])) return row[0];
+        }
+        return key;
+    }
+
+    protected string UiTextFmt(string key, string lang, params object[] args)
+    {
+        string tpl = UiText(key, lang);
+        if (args == null || args.Length == 0) return tpl;
+        try { return string.Format(CultureInfo.InvariantCulture, tpl, args); }
+        catch { return tpl; }
+    }
+
+    private void ApplyGuiLanguageToTree(DependencyObject root, string uiLang)
+    {
+        if (root == null) return;
+        FrameworkElement fe = root as FrameworkElement;
+        if (fe != null && fe.Tag is string tagStr && tagStr.StartsWith("i18n:", StringComparison.Ordinal))
+        {
+            string spec = tagStr.Substring(5);
+            string textKey = spec;
+            string tipKey = null;
+            int sep = spec.IndexOf("|tip:", StringComparison.Ordinal);
+            if (sep >= 0)
+            {
+                textKey = spec.Substring(0, sep);
+                tipKey = spec.Substring(sep + 5);
+            }
+            if (!string.IsNullOrEmpty(textKey))
+            {
+                string localized = UiText(textKey, uiLang);
+                TextBlock tb = fe as TextBlock;
+                if (tb != null) tb.Text = localized;
+                else
+                {
+                    ContentControl cc = fe as ContentControl;
+                    if (cc != null) cc.Content = localized;
+                }
+            }
+            if (!string.IsNullOrEmpty(tipKey))
+                fe.ToolTip = UiText(tipKey, uiLang);
+        }
+
+        foreach (object child in LogicalTreeHelper.GetChildren(root))
+        {
+            DependencyObject dep = child as DependencyObject;
+            if (dep != null)
+                ApplyGuiLanguageToTree(dep, uiLang);
+        }
+    }
+
+    private string NormalizeLanguage(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return DetectSystemLanguage();
+        string s = raw.Trim().ToLowerInvariant().Replace("_", "-");
+        switch (s)
+        {
+            case "custom": case "eigen": case "benutzerdefiniert": return "custom";
+            case "de": case "german": case "deutsch": case "deu": return "de";
+            case "en": case "english": case "eng": return "en";
+            case "es": case "spanish": case "espanol": case "español": case "esp": return "es";
+            case "fr": case "french": case "francais": case "français": case "fra": return "fr";
+            case "pt": case "pt-br": case "ptbr": case "portuguese": case "portugues": case "português": case "por": return "pt-br";
+            case "tr": case "turkish": case "turkce": case "türkçe": case "tur": return "tr";
+            case "nl": case "dutch": case "nederlands": case "nld": return "nl";
+            case "pl": case "polish": case "polski": case "pol": return "pl";
+            default: return "en";
+        }
+    }
+
     private string GetStoredLanguageFast()
     {
         PluginCenterSettings s = GetLoadedSettings();
         if (s != null && !string.IsNullOrWhiteSpace(s.Language))
-            return s.Language;
+            return NormalizeLanguage(s.Language);
         string g = GetGlobalStringRaw(VarLanguage);
-        return string.IsNullOrWhiteSpace(g) ? "de" : g.Trim().ToLowerInvariant();
+        return !string.IsNullOrWhiteSpace(g) ? NormalizeLanguage(g) : DetectSystemLanguage();
     }
 
     private string Msg(string key, string lang)
     {
         PluginCenterSettings s = GetLoadedSettings();
-        if (string.Equals(lang, "custom", StringComparison.OrdinalIgnoreCase) && s != null && s.CustomMessages != null)
+        string norm = NormalizeLanguage(lang);
+        if (norm == "custom" && s != null && s.CustomMessages != null)
         {
             if (s.CustomMessages.TryGetValue(key, out string custom) && !string.IsNullOrWhiteSpace(custom))
                 return custom;
         }
-        return GetBuiltInMessage(key, lang);
+        return GetBuiltInMessage(key, norm == "custom" ? "en" : norm);
     }
 
     private static string GetBuiltInMessage(string key, string lang)
     {
-        string l = string.IsNullOrWhiteSpace(lang) ? "de" : lang.Trim().ToLowerInvariant();
-        if (l == "custom") l = "de";
+        string l = string.IsNullOrWhiteSpace(lang) ? "en" : lang.Trim().ToLowerInvariant();
+        if (l == "custom") l = "en";
 
         switch (l)
         {
-            case "en":
+            case "de":
                 switch (key)
                 {
-                    case "pcMsgUpdateAvailable": return "🆕 Plugin Center update available: v%latestVersion% (installed: v%currentVersion%) — use !pcGetUpdate (%url%)";
-                    case "pcMsgUpdateUpToDate": return "✅ Plugin Center is up to date (v%currentVersion%).";
-                    case "pcMsgUpdateCheckFailed": return "⚠️ Plugin Center update check failed: %error%";
-                    case "pcMsgUpdateDenied": return "⛔ @%user%, only the broadcaster can run !pcUpdate.";
-                    case "pcMsgUpdateDownloadSuccess": return "✅ Plugin Center v%latestVersion% downloaded & copied to clipboard! (%filePath%)";
-                    case "pcMsgUpdateDownloadFileOnly": return "✅ Plugin Center v%latestVersion% saved to %filePath% (import in Streamer.bot).";
-                    case "pcMsgUpdateDownloadFailed": return "❌ Plugin Center update download failed: %error%";
-                    case "pcMsgUpdateDownloadDenied": return "⛔ @%user%, only the broadcaster can run !pcGetUpdate.";
+                    case "pcMsgUpdateAvailable": return "🆕 Plugin Center Update verfügbar: v%latestVersion% (installiert: v%currentVersion%) — nutze !pcGetUpdate (%url%)";
+                    case "pcMsgUpdateUpToDate": return "✅ Plugin Center ist aktuell (v%currentVersion%).";
+                    case "pcMsgUpdateCheckFailed": return "⚠️ Update-Prüfung fehlgeschlagen: %error%";
+                    case "pcMsgUpdateDenied": return "⛔ @%user%, nur der Broadcaster darf !pcUpdate ausführen.";
+                    case "pcMsgUpdateDownloadSuccess": return "✅ Plugin Center v%latestVersion% heruntergeladen & in die Zwischenablage kopiert! (%filePath%)";
+                    case "pcMsgUpdateDownloadFileOnly": return "✅ Plugin Center v%latestVersion% gespeichert unter %filePath% (in Streamer.bot importieren).";
+                    case "pcMsgUpdateDownloadFailed": return "❌ Update-Download fehlgeschlagen: %error%";
+                    case "pcMsgUpdateDownloadDenied": return "⛔ @%user%, nur der Broadcaster darf !pcGetUpdate ausführen.";
                 }
                 break;
             case "es":
@@ -4087,17 +4373,17 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 break;
         }
 
-        // Default: de
+        // Default: en
         switch (key)
         {
-            case "pcMsgUpdateAvailable": return "🆕 Plugin Center Update verfügbar: v%latestVersion% (installiert: v%currentVersion%) — nutze !pcGetUpdate (%url%)";
-            case "pcMsgUpdateUpToDate": return "✅ Plugin Center ist aktuell (v%currentVersion%).";
-            case "pcMsgUpdateCheckFailed": return "⚠️ Update-Prüfung fehlgeschlagen: %error%";
-            case "pcMsgUpdateDenied": return "⛔ @%user%, nur der Broadcaster darf !pcUpdate ausführen.";
-            case "pcMsgUpdateDownloadSuccess": return "✅ Plugin Center v%latestVersion% heruntergeladen & in die Zwischenablage kopiert! (%filePath%)";
-            case "pcMsgUpdateDownloadFileOnly": return "✅ Plugin Center v%latestVersion% gespeichert unter %filePath% (in Streamer.bot importieren).";
-            case "pcMsgUpdateDownloadFailed": return "❌ Update-Download fehlgeschlagen: %error%";
-            case "pcMsgUpdateDownloadDenied": return "⛔ @%user%, nur der Broadcaster darf !pcGetUpdate ausführen.";
+            case "pcMsgUpdateAvailable": return "🆕 Plugin Center update available: v%latestVersion% (installed: v%currentVersion%) — use !pcGetUpdate (%url%)";
+            case "pcMsgUpdateUpToDate": return "✅ Plugin Center is up to date (v%currentVersion%).";
+            case "pcMsgUpdateCheckFailed": return "⚠️ Plugin Center update check failed: %error%";
+            case "pcMsgUpdateDenied": return "⛔ @%user%, only the broadcaster can run !pcUpdate.";
+            case "pcMsgUpdateDownloadSuccess": return "✅ Plugin Center v%latestVersion% downloaded & copied to clipboard! (%filePath%)";
+            case "pcMsgUpdateDownloadFileOnly": return "✅ Plugin Center v%latestVersion% saved to %filePath% (import in Streamer.bot).";
+            case "pcMsgUpdateDownloadFailed": return "❌ Plugin Center update download failed: %error%";
+            case "pcMsgUpdateDownloadDenied": return "⛔ @%user%, only the broadcaster can run !pcGetUpdate.";
             default: return key;
         }
     }
@@ -4614,7 +4900,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
       <DockPanel>
         <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
           <Image x:Name=""ImgHeaderIcon"" Width=""26"" Height=""26"" Margin=""0,0,10,0""/>
-          <TextBlock Text=""Streamer.bot Plugin Center"" Foreground=""#F5F5FF"" FontSize=""15"" FontWeight=""Bold"" VerticalAlignment=""Center"" Margin=""0,0,12,0""/>
+          <TextBlock Text=""Streamer.bot Plugin Center"" Tag=""i18n:hdr_title"" Foreground=""#F5F5FF"" FontSize=""15"" FontWeight=""Bold"" VerticalAlignment=""Center"" Margin=""0,0,12,0""/>
           <Border Background=""#2E2248"" BorderBrush=""#6B3FA0"" BorderThickness=""1"" CornerRadius=""10"" Padding=""9,2"" Margin=""0,0,8,0"" VerticalAlignment=""Center"">
             <TextBlock x:Name=""TxtHeaderVer"" Text=""v1.0.0-dev"" Foreground=""#C49BFF"" FontSize=""11"" FontWeight=""SemiBold""/>
           </Border>
@@ -4622,19 +4908,19 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             <TextBlock x:Name=""TxtChanBadge"" Text=""DEV"" Foreground=""#FBBF24"" FontSize=""11"" FontWeight=""Bold""/>
           </Border>
         </StackPanel>
-        <TextBlock x:Name=""TxtHeaderCatalogInfo"" DockPanel.Dock=""Right"" Text=""Katalog wird geladen..."" Foreground=""#9A9AB0"" FontSize=""11.5"" VerticalAlignment=""Center"" HorizontalAlignment=""Right""/>
+        <TextBlock x:Name=""TxtHeaderCatalogInfo"" DockPanel.Dock=""Right"" Text=""Katalog wird geladen..."" Tag=""i18n:hdr_cat_loading"" Foreground=""#9A9AB0"" FontSize=""11.5"" VerticalAlignment=""Center"" HorizontalAlignment=""Right""/>
       </DockPanel>
     </Border>
 
     <!-- HORIZONTAL NUMBERED NAVIGATION (NO ICONS) -->
     <Border DockPanel.Dock=""Top"" Background=""{StaticResource BgNav}"" BorderBrush=""{StaticResource BorderSubtle}"" BorderThickness=""0,0,0,1"" Padding=""12,0"">
       <StackPanel Orientation=""Horizontal"">
-        <Button x:Name=""NavBtn0"" Content=""1. Plugin Center"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn1"" Content=""2. Details &amp; Aktionen"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn2"" Content=""3. Sprache &amp; Texte"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn3"" Content=""4. Update &amp; Kanal"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn4"" Content=""5. System &amp; Status"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn5"" Content=""6. Changelog"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn0"" Content=""1. Plugin Center"" Tag=""i18n:nav_0"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn1"" Content=""2. Details &amp; Aktionen"" Tag=""i18n:nav_1"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn2"" Content=""3. Sprache &amp; Texte"" Tag=""i18n:nav_2"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn3"" Content=""4. Update &amp; Kanal"" Tag=""i18n:nav_3"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn4"" Content=""5. System &amp; Status"" Tag=""i18n:nav_4"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn5"" Content=""6. Changelog"" Tag=""i18n:nav_5"" Style=""{StaticResource NavButton}""/>
       </StackPanel>
     </Border>
 
@@ -4642,13 +4928,13 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
     <Border DockPanel.Dock=""Bottom"" Background=""{StaticResource BgHeader}"" BorderBrush=""{StaticResource BorderSubtle}"" BorderThickness=""0,1,0,0"" Padding=""18,11"">
       <DockPanel>
         <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"">
-          <Button x:Name=""BtnDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
-          <Button x:Name=""BtnSave"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
-          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}""/>
+          <Button x:Name=""BtnDefaults"" Content=""↺ Standardwerte"" Tag=""i18n:btn_defaults"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
+          <Button x:Name=""BtnCancel"" Content=""Schließen"" Tag=""i18n:btn_close"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+          <Button x:Name=""BtnSave"" Content=""💾 Speichern"" Tag=""i18n:btn_save"" Style=""{StaticResource PrimaryButton}"" MinWidth=""125""/>
         </StackPanel>
         <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
           <Ellipse x:Name=""EllFooterDot"" Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,8,0""/>
-          <TextBlock x:Name=""TxtStatus"" Text=""Bereit"" Foreground=""#9A9AB0"" FontSize=""12"" VerticalAlignment=""Center""/>
+          <TextBlock x:Name=""TxtStatus"" Text=""Bereit"" Tag=""i18n:status_ready"" Foreground=""#9A9AB0"" FontSize=""12"" VerticalAlignment=""Center""/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -4663,9 +4949,9 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
           <RowDefinition Height=""*""/>
         </Grid.RowDefinitions>
         <WrapPanel Grid.Row=""0"" Orientation=""Horizontal"">
-          <Button x:Name=""Tab1SubBtn0"" Content=""📦 Plugin-Katalog &amp; Lokal"" Style=""{StaticResource PrimaryButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
-          <Button x:Name=""Tab1SubBtn1"" Content=""🌐 Sources / Katalog"" Style=""{StaticResource DarkButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
-          <Button x:Name=""Tab1SubBtn2"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""12,5""/>
+          <Button x:Name=""Tab1SubBtn0"" Content=""📦 Plugin-Katalog &amp; Lokal"" Tag=""i18n:t1_sub_catalog"" Style=""{StaticResource PrimaryButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
+          <Button x:Name=""Tab1SubBtn1"" Content=""🌐 Sources / Katalog"" Tag=""i18n:t1_sub_sources"" Style=""{StaticResource DarkButton}"" Padding=""12,5"" Margin=""0,0,8,0""/>
+          <Button x:Name=""Tab1SubBtn2"" Content=""🔧 Erweitert (Variablen)"" Tag=""i18n:subtab_vars"" Style=""{StaticResource DarkButton}"" Padding=""12,5""/>
         </WrapPanel>
 
         <!-- SUB-TAB 1.0: PLUGIN CATALOG & MANAGER -->
@@ -4680,15 +4966,15 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             <StackPanel>
               <DockPanel Margin=""0,0,0,8"">
                 <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
-                  <TextBlock Text=""Kanal:"" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" Margin=""0,0,5,0""/>
+                  <TextBlock Text=""Kanal:"" Tag=""i18n:t1_chan_lbl"" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" Margin=""0,0,5,0""/>
                   <ComboBox x:Name=""CmbDefaultInstallChan"" Width=""86"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,8,0""/>
-                  <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Auto-Close (Self)"" ToolTip=""Schließt das Fenster automatisch beim Selbst-Update von Plugin Center (bei anderen Plugins bleibt das Fenster offen)"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
-                  <Button x:Name=""BtnRefreshCatalog"" Content=""🔄 Prüfen"" ToolTip=""Katalog &amp; Updates prüfen"" Style=""{StaticResource PrimaryButton}"" Padding=""10,6""/>
+                  <CheckBox x:Name=""ChkAutoCloseImport"" Content=""Auto-Close (Self)"" Tag=""i18n:t1_autoclose"" ToolTip=""Schließt das Fenster automatisch beim Selbst-Update von Plugin Center (bei anderen Plugins bleibt das Fenster offen)"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
+                  <Button x:Name=""BtnRefreshCatalog"" Content=""🔄 Prüfen"" Tag=""i18n:t1_btn_check"" ToolTip=""Katalog &amp; Updates prüfen"" Style=""{StaticResource PrimaryButton}"" Padding=""10,6""/>
                 </StackPanel>
                 <WrapPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
                   <Grid Width=""175"" Margin=""0,0,6,0"">
                     <TextBox x:Name=""TxtPluginSearch"" Style=""{StaticResource DarkTextBox}"" ToolTip=""Nach Name, Repo, Owner, Autor oder Tag filtern""/>
-                    <TextBlock x:Name=""PhPluginSearch"" Text=""🔍 Suchen..."" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                    <TextBlock x:Name=""PhPluginSearch"" Text=""🔍 Suchen..."" Tag=""i18n:t1_ph_search"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
                   </Grid>
                   <ComboBox x:Name=""CmbPluginFilter"" Width=""150"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,6,0""/>
                   <ComboBox x:Name=""CmbCategoryFilter"" Width=""135"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,6,0""/>
@@ -4698,8 +4984,8 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,8""/>
               <DockPanel>
                 <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" VerticalAlignment=""Center"">
-                  <Button x:Name=""BtnAddRepo"" Content=""➕ Quelle hinzufügen"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
-                  <Button x:Name=""BtnAddAndInstallRepo"" Content=""⬇️ Laden &amp; installieren"" Style=""{StaticResource GreenButton}"" Padding=""10,5""/>
+                  <Button x:Name=""BtnAddRepo"" Content=""➕ Quelle hinzufügen"" Tag=""i18n:t1_btn_add_src"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+                  <Button x:Name=""BtnAddAndInstallRepo"" Content=""⬇️ Laden &amp; installieren"" Tag=""i18n:t1_btn_add_inst"" Style=""{StaticResource GreenButton}"" Padding=""10,5""/>
                 </StackPanel>
                 <Grid Margin=""0,0,8,0"">
                   <Grid.ColumnDefinitions>
@@ -4711,11 +4997,11 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                   <TextBlock Grid.Column=""0"" Text=""🔗 GitHub:"" Foreground=""#C49BFF"" FontWeight=""SemiBold"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
                   <Grid Grid.Column=""1"">
                     <TextBox x:Name=""TxtAddRepoUrl"" Style=""{StaticResource DarkTextBox}"" ToolTip=""Repo-Link (https://github.com/owner/sbot_plugin) oder Owner-Link (https://github.com/owner) zum Scannen aller sbot_*-Repos""/>
-                    <TextBlock x:Name=""PhAddRepoUrl"" Text=""https://github.com/owner/repo oder https://github.com/owner"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                    <TextBlock x:Name=""PhAddRepoUrl"" Text=""https://github.com/owner/repo oder https://github.com/owner"" Tag=""i18n:t1_ph_url"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
                   </Grid>
                   <Grid Grid.Column=""3"">
                     <PasswordBox x:Name=""PwdAddRepoToken"" Style=""{StaticResource DarkPasswordBox}"" ToolTip=""Optionales GitHub-Token für private Repos (wird DPAPI-verschlüsselt gespeichert)""/>
-                    <TextBlock x:Name=""PhAddRepoToken"" Text=""🔑 GitHub-Token (optional)"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                    <TextBlock x:Name=""PhAddRepoToken"" Text=""🔑 GitHub-Token (optional)"" Tag=""i18n:t1_ph_tok"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
                   </Grid>
                 </Grid>
               </DockPanel>
@@ -4736,9 +5022,9 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
           </Grid.RowDefinitions>
           <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
             <DockPanel>
-              <Button x:Name=""BtnRescanAllSources"" DockPanel.Dock=""Right"" Content=""🔄 Alle Quellen neu scannen"" Style=""{StaticResource PrimaryButton}"" Padding=""11,6""/>
+              <Button x:Name=""BtnRescanAllSources"" DockPanel.Dock=""Right"" Content=""🔄 Alle Quellen neu scannen"" Tag=""i18n:t1_src_rescan_all"" Style=""{StaticResource PrimaryButton}"" Padding=""11,6""/>
               <StackPanel VerticalAlignment=""Center"">
-                <TextBlock Text=""🌐 BENUTZERDEFINIERTE QUELLEN &amp; OWNER-KATALOGE"" Style=""{StaticResource CardTitleStyle}"" Margin=""0,0,0,3""/>
+                <TextBlock Text=""🌐 BENUTZERDEFINIERTE QUELLEN &amp; OWNER-KATALOGE"" Tag=""i18n:t1_src_title"" Style=""{StaticResource CardTitleStyle}"" Margin=""0,0,0,3""/>
                 <TextBlock x:Name=""TxtSourcesSummary"" Text=""Standard-Katalog: neoshadow02/sbot_plugin_center • 0 benutzerdefinierte Quellen"" Style=""{StaticResource HintStyle}""/>
               </StackPanel>
             </DockPanel>
@@ -4751,7 +5037,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             </Grid.ColumnDefinitions>
             <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"" Padding=""10"">
               <DockPanel>
-                <TextBlock DockPanel.Dock=""Top"" Text=""📋 GESPEICHERTE CUSTOM SOURCES"" Style=""{StaticResource CardTitleStyle}""/>
+                <TextBlock DockPanel.Dock=""Top"" Text=""📋 GESPEICHERTE CUSTOM SOURCES"" Tag=""i18n:t1_src_list"" Style=""{StaticResource CardTitleStyle}""/>
                 <ListBox x:Name=""ListCustomSources"" Background=""Transparent"" BorderThickness=""0""/>
               </DockPanel>
             </Border>
@@ -4761,11 +5047,11 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
                   <TextBlock x:Name=""TxtSourceSelInfo"" Text=""Wähle links eine hinzugefügte Quelle (Einzel-Repo oder Owner-Scan) aus, um sie neu zu scannen oder zu entfernen."" FontFamily=""Consolas"" FontSize=""12"" Foreground=""#DCDCEB"" TextWrapping=""Wrap""/>
                 </Border>
-                <CheckBox x:Name=""ChkRemoveSourceToken"" Content=""Beim Entfernen auch das zugehörige GitHub-Token (DPAPI) löschen"" Margin=""0,0,0,12""/>
+                <CheckBox x:Name=""ChkRemoveSourceToken"" Content=""Beim Entfernen auch das zugehörige GitHub-Token (DPAPI) löschen"" Tag=""i18n:t1_src_rm_tok"" Margin=""0,0,0,12""/>
                 <WrapPanel>
-                  <Button x:Name=""BtnRescanSource"" Content=""🔄 Quelle neu scannen"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,8""/>
-                  <Button x:Name=""BtnOpenSourceGitHub"" Content=""🌐 Auf GitHub öffnen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
-                  <Button x:Name=""BtnRemoveSource"" Content=""🗑️ Quelle entfernen"" Style=""{StaticResource DangerButton}"" Margin=""0,0,8,8""/>
+                  <Button x:Name=""BtnRescanSource"" Content=""🔄 Quelle neu scannen"" Tag=""i18n:t1_src_rescan"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,8""/>
+                  <Button x:Name=""BtnOpenSourceGitHub"" Content=""🌐 Auf GitHub öffnen"" Tag=""i18n:t1_src_open_gh"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
+                  <Button x:Name=""BtnRemoveSource"" Content=""🗑️ Quelle entfernen"" Tag=""i18n:t1_src_remove"" Style=""{StaticResource DangerButton}"" Margin=""0,0,8,8""/>
                 </WrapPanel>
               </StackPanel>
             </Border>
@@ -4783,7 +5069,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             <StackPanel Orientation=""Horizontal"">
               <ComboBox x:Name=""CmbVarCat"" Width=""150"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,8,0""/>
               <TextBox x:Name=""TxtVarSearch"" Width=""240"" Style=""{StaticResource DarkTextBox}"" Margin=""0,0,8,0""/>
-              <Button x:Name=""BtnVarReload"" Content=""🔄 Live laden"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
+              <Button x:Name=""BtnVarReload"" Content=""🔄 Live laden"" Tag=""i18n:var_btn_reload"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
             </StackPanel>
           </Border>
           <Grid Grid.Row=""2"">
@@ -4797,20 +5083,20 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             </Border>
             <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
               <StackPanel>
-                <TextBlock Text=""🔧 VARIABLE BEARBEITEN"" Style=""{StaticResource CardTitleStyle}""/>
+                <TextBlock Text=""🔧 VARIABLE BEARBEITEN"" Tag=""i18n:var_edit_title"" Style=""{StaticResource CardTitleStyle}""/>
                 <TextBlock x:Name=""TxtVarSelKey"" Text=""(Keine Variable gewählt)"" FontWeight=""Bold"" Margin=""0,0,0,4""/>
                 <TextBlock x:Name=""TxtVarSelDesc"" Text="""" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
                 <TextBox x:Name=""TxtVarEditVal"" Style=""{StaticResource DarkTextBox}"" Margin=""0,0,0,10""/>
                 <StackPanel Orientation=""Horizontal"" Margin=""0,0,0,16"">
-                  <Button x:Name=""BtnVarApply"" Content=""💾 Setzen"" Style=""{StaticResource PrimaryButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
-                  <Button x:Name=""BtnVarReset"" Content=""↺ Default"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
-                  <Button x:Name=""BtnVarUnset"" Content=""🗑 Löschen"" Style=""{StaticResource DangerButton}"" Padding=""10,5""/>
+                  <Button x:Name=""BtnVarApply"" Content=""💾 Setzen"" Tag=""i18n:var_btn_apply"" Style=""{StaticResource PrimaryButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+                  <Button x:Name=""BtnVarReset"" Content=""↺ Default"" Tag=""i18n:var_btn_reset"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+                  <Button x:Name=""BtnVarUnset"" Content=""🗑 Löschen"" Tag=""i18n:var_btn_unset"" Style=""{StaticResource DangerButton}"" Padding=""10,5""/>
                 </StackPanel>
                 <Border Height=""1"" Background=""#323242"" Margin=""0,0,0,12""/>
-                <TextBlock Text=""➕ FREIE GLOBAL-VARIABLE SETZEN"" Style=""{StaticResource CardTitleStyle}""/>
+                <TextBlock Text=""➕ FREIE GLOBAL-VARIABLE SETZEN"" Tag=""i18n:var_custom_title"" Style=""{StaticResource CardTitleStyle}""/>
                 <TextBox x:Name=""TxtCustomVarKey"" Style=""{StaticResource DarkTextBox}"" Margin=""0,0,0,6"" ToolTip=""Variablenname""/>
                 <TextBox x:Name=""TxtCustomVarVal"" Style=""{StaticResource DarkTextBox}"" Margin=""0,0,0,8"" ToolTip=""Wert""/>
-                <Button x:Name=""BtnCustomVarApply"" Content=""➕ Speichern"" Style=""{StaticResource GreenButton}"" Padding=""10,5"" HorizontalAlignment=""Left""/>
+                <Button x:Name=""BtnCustomVarApply"" Content=""➕ Speichern"" Tag=""i18n:var_custom_apply"" Style=""{StaticResource GreenButton}"" Padding=""10,5"" HorizontalAlignment=""Left""/>
               </StackPanel>
             </Border>
           </Grid>
@@ -4826,7 +5112,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         </Grid.ColumnDefinitions>
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"" Padding=""10"">
           <DockPanel>
-            <TextBlock DockPanel.Dock=""Top"" Text=""📋 PLUGINS (ÖFFENTLICH &amp; PRIVAT)"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock DockPanel.Dock=""Top"" Text=""📋 PLUGINS (ÖFFENTLICH &amp; PRIVAT)"" Tag=""i18n:t2_list_title"" Style=""{StaticResource CardTitleStyle}""/>
             <ListBox x:Name=""ListDetailPlugins"" Background=""Transparent"" BorderThickness=""0""/>
           </DockPanel>
         </Border>
@@ -4839,36 +5125,36 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
               <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
                 <TextBlock x:Name=""TxtDetailStatusBox"" Text=""—"" FontFamily=""Consolas"" FontSize=""12"" Foreground=""#DCDCEB"" TextWrapping=""Wrap""/>
               </Border>
-              <TextBlock Text=""⚡ AKTIONEN &amp; KANAL-STEUERUNG"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock Text=""⚡ AKTIONEN &amp; KANAL-STEUERUNG"" Tag=""i18n:t2_actions_title"" Style=""{StaticResource CardTitleStyle}""/>
               <WrapPanel Margin=""0,0,0,12"">
-                <Button x:Name=""BtnDetInstallStable"" Content=""⬇️ Installieren (Stable import.sb)"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetInstallDev"" Content=""🧪 Installieren (DEV import.sb)"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetUpdate"" Content=""⚡ Update laden (update.sb)"" Style=""{StaticResource GreenButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetSwitchDev"" Content=""⇄ Auf DEV wechseln &amp; laden"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetSwitchStable"" Content=""↩️ Rollback auf Stable &amp; laden"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetInstallStable"" Content=""⬇️ Installieren (Stable import.sb)"" Tag=""i18n:t2_inst_stable"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetInstallDev"" Content=""🧪 Installieren (DEV import.sb)"" Tag=""i18n:t2_inst_dev"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetUpdate"" Content=""⚡ Update laden (update.sb)"" Tag=""i18n:t2_update"" Style=""{StaticResource GreenButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetSwitchDev"" Content=""⇄ Auf DEV wechseln &amp; laden"" Tag=""i18n:t2_switch_dev"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetSwitchStable"" Content=""↩️ Rollback auf Stable &amp; laden"" Tag=""i18n:t2_switch_stable"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
               </WrapPanel>
               <WrapPanel Margin=""0,0,0,14"">
-                <Button x:Name=""BtnDetOpenGui"" Content=""⚙️ Plugin-Settings öffnen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetOpenFolder"" Content=""📂 Plugin-Ordner"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetOpenGitHub"" Content=""🌐 GitHub öffnen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetOpenGui"" Content=""⚙️ Plugin-Settings öffnen"" Tag=""i18n:t2_open_gui"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetOpenFolder"" Content=""📂 Plugin-Ordner"" Tag=""i18n:t2_open_dir"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetOpenGitHub"" Content=""🌐 GitHub öffnen"" Tag=""i18n:t2_open_gh"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,8""/>
               </WrapPanel>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
-              <TextBlock Text=""🗑️ DEINSTALLATION &amp; LOKALE REINSTALLATION"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock Text=""🗑️ DEINSTALLATION &amp; LOKALE REINSTALLATION"" Tag=""i18n:t2_uninst_title"" Style=""{StaticResource CardTitleStyle}""/>
               <WrapPanel Margin=""0,0,0,14"">
-                <Button x:Name=""BtnDetReinstallLocal"" Content=""♻️ Lokal reinstallieren (ohne Download)"" Style=""{StaticResource GreenButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetUninstallKeepDir"" Content=""🗑️ Aus Streamer.bot entfernen (Ordner behalten)"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
-                <Button x:Name=""BtnDetUninstallFull"" Content=""🔥 Vollständig deinstallieren (inkl. Ordner)"" Style=""{StaticResource DangerButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetReinstallLocal"" Content=""♻️ Lokal reinstallieren (ohne Download)"" Tag=""i18n:t2_reinst_local"" Style=""{StaticResource GreenButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetUninstallKeepDir"" Content=""🗑️ Aus Streamer.bot entfernen (Ordner behalten)"" Tag=""i18n:t2_uninst_keep"" Style=""{StaticResource AmberButton}"" Margin=""0,0,8,8""/>
+                <Button x:Name=""BtnDetUninstallFull"" Content=""🔥 Vollständig deinstallieren (inkl. Ordner)"" Tag=""i18n:t2_uninst_full"" Style=""{StaticResource DangerButton}"" Margin=""0,0,8,8""/>
               </WrapPanel>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
-              <TextBlock Text=""🔑 PLUGIN-SPEZIFISCHES GITHUB-TOKEN (FÜR PRIVATE REPOS)"" Style=""{StaticResource CardTitleStyle}""/>
-              <TextBlock Text=""Speichert ein eigenes Fine-Grained Token (DPAPI-verschlüsselt) direkt in plugins\&lt;repo&gt;\data\github_token.txt."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
+              <TextBlock Text=""🔑 PLUGIN-SPEZIFISCHES GITHUB-TOKEN (FÜR PRIVATE REPOS)"" Tag=""i18n:t2_tok_title"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock Text=""Speichert ein eigenes Fine-Grained Token (DPAPI-verschlüsselt) direkt in plugins\&lt;repo&gt;\data\github_token.txt."" Tag=""i18n:t2_tok_hint"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
                 <Grid Grid.Column=""0"">
                   <PasswordBox x:Name=""PwdDetPluginToken"" Style=""{StaticResource DarkPasswordBox}""/>
-                  <TextBlock x:Name=""PhDetPluginToken"" Text=""🔑 GitHub-Token für dieses Plugin"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
+                  <TextBlock x:Name=""PhDetPluginToken"" Text=""🔑 GitHub-Token für dieses Plugin"" Tag=""i18n:t1_ph_tok"" Foreground=""#6E6E85"" FontSize=""11.5"" Margin=""10,0,8,0"" VerticalAlignment=""Center"" IsHitTestVisible=""False""/>
                 </Grid>
-                <Button x:Name=""BtnDetSavePluginToken"" Grid.Column=""2"" Content=""🔒 Für Plugin speichern"" Style=""{StaticResource DarkButton}""/>
+                <Button x:Name=""BtnDetSavePluginToken"" Grid.Column=""2"" Content=""🔒 Für Plugin speichern"" Tag=""i18n:t2_tok_save"" Style=""{StaticResource DarkButton}""/>
               </Grid>
             </StackPanel>
           </ScrollViewer>
@@ -4885,15 +5171,15 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""14,10"">
           <StackPanel>
             <WrapPanel VerticalAlignment=""Center"">
-              <TextBlock Text=""🌐 Aktive Sprache:"" VerticalAlignment=""Center"" FontWeight=""SemiBold"" Margin=""0,0,10,0""/>
+              <TextBlock Text=""🌐 Aktive Sprache:"" Tag=""i18n:lang_lbl"" VerticalAlignment=""Center"" FontWeight=""SemiBold"" Margin=""0,0,10,0""/>
               <ComboBox x:Name=""CmbLang"" Width=""170"" Style=""{StaticResource DarkComboBox}""/>
-              <Button x:Name=""BtnLoadTemplate"" Content=""📋 Vorlage in Custom übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""12,0,8,0""/>
-              <Button x:Name=""BtnResetTexts"" Content=""↺ Zurücksetzen"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnLoadTemplate"" Content=""📋 Vorlage in Custom übernehmen"" Tag=""i18n:lang_btn_tpl"" Style=""{StaticResource DarkButton}"" Margin=""12,0,8,0""/>
+              <Button x:Name=""BtnResetTexts"" Content=""↺ Zurücksetzen"" Tag=""i18n:lang_btn_reset"" Style=""{StaticResource DarkButton}""/>
             </WrapPanel>
             <Border Height=""1"" Background=""#30303E"" Margin=""0,10,0,10""/>
             <WrapPanel VerticalAlignment=""Center"">
-              <Button x:Name=""BtnApplyLangAll"" Content=""🌍 Sprache in alle Plugins übernehmen"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,12,0""/>
-              <TextBlock x:Name=""TxtApplyLangAllHint"" Text=""Übernimmt die gewählte Sprache in alle lokal installierten sbot_*-Plugins (settings.json inkl. Backup &amp; Global-Variable)."" Style=""{StaticResource HintStyle}"" VerticalAlignment=""Center"" TextWrapping=""Wrap""/>
+              <Button x:Name=""BtnApplyLangAll"" Content=""🌍 Sprache in alle Plugins übernehmen"" Tag=""i18n:lang_btn_all"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,12,0""/>
+              <TextBlock x:Name=""TxtApplyLangAllHint"" Text=""Übernimmt die gewählte Sprache in alle lokal installierten sbot_*-Plugins (settings.json inkl. Backup &amp; Global-Variable)."" Tag=""i18n:lang_all_hint"" Style=""{StaticResource HintStyle}"" VerticalAlignment=""Center"" TextWrapping=""Wrap""/>
             </WrapPanel>
           </StackPanel>
         </Border>
@@ -4910,9 +5196,9 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             <StackPanel>
               <TextBlock x:Name=""LblEditKey"" Text=""Text bearbeiten"" Style=""{StaticResource CardTitleStyle}""/>
               <TextBox x:Name=""TxtMsgEditor"" Style=""{StaticResource DarkTextBox}"" Height=""80"" TextWrapping=""Wrap"" AcceptsReturn=""False"" VerticalContentAlignment=""Top"" Margin=""0,0,0,10""/>
-              <TextBlock Text=""Klickbare Platzhalter:"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
+              <TextBlock Text=""Klickbare Platzhalter:"" Tag=""i18n:lang_placeholders"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
               <WrapPanel x:Name=""PnlTokens"" Margin=""0,0,0,12""/>
-              <TextBlock Text=""Live-Chat-Vorschau:"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,4""/>
+              <TextBlock Text=""Live-Chat-Vorschau:"" Tag=""i18n:lang_preview"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,4""/>
               <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""10,8"">
                 <TextBlock x:Name=""TxtChatPreview"" Text="""" Foreground=""#DCDCEB"" TextWrapping=""Wrap""/>
               </Border>
@@ -4930,41 +5216,41 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         </Grid.ColumnDefinitions>
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
           <StackPanel>
-            <TextBlock Text=""📡 UPDATE-KANAL &amp; AUTOMATIK (PLUGIN CENTER)"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock Text=""📡 UPDATE-KANAL &amp; AUTOMATIK (PLUGIN CENTER)"" Tag=""i18n:upd_chan_title"" Style=""{StaticResource CardTitleStyle}""/>
             <Border x:Name=""BdChanStable"" Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,8"">
-              <RadioButton x:Name=""RbChanStable"" GroupName=""SelfChan"" Content=""Stable — Geprüfte GitHub Releases (empfohlen)""/>
+              <RadioButton x:Name=""RbChanStable"" GroupName=""SelfChan"" Content=""Stable — Geprüfte GitHub Releases (empfohlen)"" Tag=""i18n:upd_stable_radio""/>
             </Border>
             <Border x:Name=""BdChanDev"" Background=""#17171E"" BorderBrush=""#9146FF"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,12"">
-              <RadioButton x:Name=""RbChanDev"" GroupName=""SelfChan"" Content=""Dev — Aktuellster dev-Branch (frühe Features)""/>
+              <RadioButton x:Name=""RbChanDev"" GroupName=""SelfChan"" Content=""Dev — Aktuellster dev-Branch (frühe Features)"" Tag=""i18n:upd_dev_radio""/>
             </Border>
-            <CheckBox x:Name=""ChkAutoUpd"" Content=""Automatische 24h-Update-Prüfung aktivieren"" Margin=""0,0,0,6""/>
-            <CheckBox x:Name=""ChkNotifyChat"" Content=""Bei verfügbarem Update im Chat benachrichtigen"" Margin=""0,0,0,14""/>
+            <CheckBox x:Name=""ChkAutoUpd"" Content=""Automatische 24h-Update-Prüfung aktivieren"" Tag=""i18n:upd_auto_chk"" Margin=""0,0,0,6""/>
+            <CheckBox x:Name=""ChkNotifyChat"" Content=""Bei verfügbarem Update im Chat benachrichtigen"" Tag=""i18n:upd_notify_chk"" Margin=""0,0,0,14""/>
             <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
-            <TextBlock Text=""🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock Text=""🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)"" Tag=""i18n:upd_tok_title"" Style=""{StaticResource CardTitleStyle}""/>
             <TextBlock x:Name=""TxtTokenStatus"" Text=""Status: wird geprüft..."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
             <PasswordBox x:Name=""PwdGitHubToken"" Style=""{StaticResource DarkPasswordBox}"" Margin=""0,0,0,8""/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
-              <Button x:Name=""BtnSaveToken"" Grid.Column=""0"" Content=""🔒 Token verschlüsselt speichern"" Style=""{StaticResource DarkButton}""/>
-              <Button x:Name=""BtnClearToken"" Grid.Column=""2"" Content=""🗑️ Entfernen"" Style=""{StaticResource DangerButton}""/>
+              <Button x:Name=""BtnSaveToken"" Grid.Column=""0"" Content=""🔒 Token verschlüsselt speichern"" Tag=""i18n:upd_tok_save"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnClearToken"" Grid.Column=""2"" Content=""🗑️ Entfernen"" Tag=""i18n:upd_tok_clear"" Style=""{StaticResource DangerButton}""/>
             </Grid>
           </StackPanel>
         </Border>
         <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
           <StackPanel>
-            <TextBlock Text=""🚀 UPDATE-STEUERUNG"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock Text=""🚀 UPDATE-STEUERUNG"" Tag=""i18n:upd_ctrl_title"" Style=""{StaticResource CardTitleStyle}""/>
             <Border x:Name=""BdUpdBanner"" Background=""#2E2414"" BorderBrush=""#F59E0B"" BorderThickness=""1.5"" CornerRadius=""7"" Padding=""14,12"" Margin=""0,0,0,14"">
               <StackPanel>
-                <TextBlock Text=""Installierte Version:"" Foreground=""#9A9AB0"" FontSize=""11""/>
+                <TextBlock Text=""Installierte Version:"" Tag=""i18n:upd_installed_lbl"" Foreground=""#9A9AB0"" FontSize=""11""/>
                 <TextBlock x:Name=""TxtUpdBannerVer"" Text=""v1.0.0-dev (DEV)"" Foreground=""#FCD34D"" FontSize=""15"" FontWeight=""Bold"" Margin=""0,2,0,4""/>
                 <TextBlock x:Name=""TxtUpdBannerRemote"" Text=""Remote-Version: wird geprüft..."" Foreground=""#FCD34D"" FontSize=""12"" Margin=""0,0,0,4""/>
                 <TextBlock x:Name=""TxtUpdResult"" Text=""Verbinde mit GitHub..."" Foreground=""#FDE68A"" FontSize=""11.5"" TextWrapping=""Wrap""/>
               </StackPanel>
             </Border>
-            <Button x:Name=""BtnCheckUpd"" Content=""🔍 Jetzt auf Update prüfen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,8""/>
-            <Button x:Name=""BtnDlUpd"" Content=""⬇️ Update herunterladen (update.sb)"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,0,8""/>
-            <Button x:Name=""BtnRollback"" Content=""↩️ Rollback auf neuestes Stable-Release"" Style=""{StaticResource AmberButton}"" Margin=""0,0,0,8""/>
-            <Button x:Name=""BtnOpenUpdDir"" Content=""📂 Updates-Ordner öffnen"" Style=""{StaticResource DarkButton}""/>
+            <Button x:Name=""BtnCheckUpd"" Content=""🔍 Jetzt auf Update prüfen"" Tag=""i18n:upd_btn_check"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,8""/>
+            <Button x:Name=""BtnDlUpd"" Content=""⬇️ Update herunterladen (update.sb)"" Tag=""i18n:upd_btn_dl"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,0,8""/>
+            <Button x:Name=""BtnRollback"" Content=""↩️ Rollback auf neuestes Stable-Release"" Tag=""i18n:upd_btn_rb"" Style=""{StaticResource AmberButton}"" Margin=""0,0,0,8""/>
+            <Button x:Name=""BtnOpenUpdDir"" Content=""📂 Updates-Ordner öffnen"" Tag=""i18n:upd_btn_open"" Style=""{StaticResource DarkButton}""/>
           </StackPanel>
         </Border>
       </Grid>
@@ -4979,15 +5265,15 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
           <DockPanel LastChildFill=""True"">
             <DockPanel DockPanel.Dock=""Top"" Margin=""0,0,0,10"">
-              <TextBlock Text=""📡 LIVE-STATUS &amp; WARTUNG (1s AUTO-REFRESH)"" Style=""{StaticResource CardTitleStyle}"" Margin=""0""/>
+              <TextBlock Text=""📡 LIVE-STATUS &amp; WARTUNG (1s AUTO-REFRESH)"" Tag=""i18n:sys_live_title"" Style=""{StaticResource CardTitleStyle}"" Margin=""0""/>
               <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"">
                 <Ellipse x:Name=""EllLiveDot"" Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,6,0""/>
-                <TextBlock x:Name=""TxtLiveBadge"" Text=""BEREIT"" Foreground=""#4ADE80"" FontWeight=""Bold"" FontSize=""11""/>
+                <TextBlock x:Name=""TxtLiveBadge"" Text=""BEREIT"" Tag=""i18n:sys_badge_ready"" Foreground=""#4ADE80"" FontWeight=""Bold"" FontSize=""11""/>
               </StackPanel>
             </DockPanel>
             <StackPanel DockPanel.Dock=""Bottom"" Orientation=""Horizontal"" Margin=""0,12,0,0"">
-              <Button x:Name=""BtnReloadSettings"" Content=""🔄 settings.json neu laden"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-              <Button x:Name=""BtnOpenGitHub"" Content=""🌐 GitHub öffnen"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnReloadSettings"" Content=""🔄 settings.json neu laden"" Tag=""i18n:sys_btn_reload"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+              <Button x:Name=""BtnOpenGitHub"" Content=""🌐 GitHub öffnen"" Tag=""i18n:sys_btn_github"" Style=""{StaticResource DarkButton}""/>
             </StackPanel>
             <Border x:Name=""BdLegacyVarBanner"" DockPanel.Dock=""Top"" Visibility=""Collapsed"" Background=""#2E2414"" BorderBrush=""#F59E0B"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""10,8"" Margin=""0,0,0,10"">
               <DockPanel>
@@ -5002,7 +5288,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         </Border>
         <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
           <DockPanel LastChildFill=""True"">
-            <TextBlock DockPanel.Dock=""Top"" Text=""🛠️ DIAGNOSE, DEBUG &amp; ABLAGE"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock DockPanel.Dock=""Top"" Text=""🛠️ DIAGNOSE, DEBUG &amp; ABLAGE"" Tag=""i18n:sys_diag_title"" Style=""{StaticResource CardTitleStyle}""/>
             <Grid DockPanel.Dock=""Bottom"" Margin=""0,12,0,0"">
               <Grid.RowDefinitions>
                 <RowDefinition Height=""Auto""/>
@@ -5014,21 +5300,21 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 <ColumnDefinition Width=""8""/>
                 <ColumnDefinition Width=""*""/>
               </Grid.ColumnDefinitions>
-              <Button x:Name=""BtnOpenPluginDir"" Grid.Row=""0"" Grid.Column=""0"" Content=""📂 Plugin-Ordner"" Style=""{StaticResource DarkButton}""/>
-              <Button x:Name=""BtnOpenDataDir"" Grid.Row=""0"" Grid.Column=""2"" Content=""📁 Data-Ordner"" Style=""{StaticResource DarkButton}""/>
-              <Button x:Name=""BtnOpenBackupsDir"" Grid.Row=""2"" Grid.Column=""0"" Content=""🗂️ Backups-Ordner"" Style=""{StaticResource DarkButton}""/>
-              <Button x:Name=""BtnMigrate"" Grid.Row=""2"" Grid.Column=""2"" Content=""📋 Katalog-Cache leeren"" Style=""{StaticResource AmberButton}""/>
+              <Button x:Name=""BtnOpenPluginDir"" Grid.Row=""0"" Grid.Column=""0"" Content=""📂 Plugin-Ordner"" Tag=""i18n:sys_btn_plugin_dir"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnOpenDataDir"" Grid.Row=""0"" Grid.Column=""2"" Content=""📁 Data-Ordner"" Tag=""i18n:sys_btn_data_dir"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnOpenBackupsDir"" Grid.Row=""2"" Grid.Column=""0"" Content=""🗂️ Backups-Ordner"" Tag=""i18n:sys_btn_backups_dir"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnMigrate"" Grid.Row=""2"" Grid.Column=""2"" Content=""📋 Katalog-Cache leeren"" Tag=""i18n:sys_btn_clear_cache"" Style=""{StaticResource AmberButton}""/>
             </Grid>
             <ScrollViewer VerticalScrollBarVisibility=""Auto"">
               <StackPanel>
-                <CheckBox x:Name=""ChkDebug"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Margin=""0,0,0,10""/>
-                <TextBlock Text=""🗑️ Deinstallations-Verhalten (Actions/Commands/Timers):"" Foreground=""#C49BFF"" FontSize=""11.5"" FontWeight=""SemiBold"" Margin=""0,0,0,4""/>
+                <CheckBox x:Name=""ChkDebug"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Tag=""i18n:sys_debug_chk"" Margin=""0,0,0,10""/>
+                <TextBlock Text=""🗑️ Deinstallations-Verhalten (Actions/Commands/Timers):"" Tag=""i18n:sys_uninst_lbl"" Foreground=""#C49BFF"" FontSize=""11.5"" FontWeight=""SemiBold"" Margin=""0,0,0,4""/>
                 <ComboBox x:Name=""CmbUninstallMode"" Style=""{StaticResource DarkComboBox}"" Margin=""0,0,0,10""/>
                 <Border Background=""#2E161B"" BorderBrush=""#EF4444"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""10,8"" Margin=""0,0,0,10"">
                   <StackPanel>
-                    <TextBlock Text=""⚠️ GEFAHRENBEREICH (USER-VARIABLEN)"" Foreground=""#FCA5A5"" FontSize=""11"" FontWeight=""Bold"" Margin=""0,0,0,4""/>
-                    <CheckBox x:Name=""ChkDeleteUserVars"" Content=""Bei Deinstallation auch technische User-Variablen löschen"" Foreground=""#FECACA""/>
-                    <TextBlock Text=""User-Points &amp; Währungen (points, rupees, coins, xp, rank, …) bleiben IMMER geschützt."" Foreground=""#FDA4AF"" FontSize=""10.5"" TextWrapping=""Wrap"" Margin=""20,3,0,0""/>
+                    <TextBlock Text=""⚠️ GEFAHRENBEREICH (USER-VARIABLEN)"" Tag=""i18n:sys_danger_title"" Foreground=""#FCA5A5"" FontSize=""11"" FontWeight=""Bold"" Margin=""0,0,0,4""/>
+                    <CheckBox x:Name=""ChkDeleteUserVars"" Content=""Bei Deinstallation auch technische User-Variablen löschen"" Tag=""i18n:sys_del_uvars"" Foreground=""#FECACA""/>
+                    <TextBlock Text=""User-Points &amp; Währungen (points, rupees, coins, xp, rank, …) bleiben IMMER geschützt."" Tag=""i18n:sys_del_uvars_hint"" Foreground=""#FDA4AF"" FontSize=""10.5"" TextWrapping=""Wrap"" Margin=""20,3,0,0""/>
                   </StackPanel>
                 </Border>
                 <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
@@ -5050,13 +5336,13 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
           <DockPanel>
             <StackPanel Orientation=""Horizontal"">
-              <Button x:Name=""BtnLogDev"" Content=""🧪 Dev-Commits"" Style=""{StaticResource PrimaryButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
-              <Button x:Name=""BtnLogStable"" Content=""🏷️ Releases"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,10,0""/>
-              <Button x:Name=""BtnLogRefresh"" Content=""🔄 Neu laden"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
+              <Button x:Name=""BtnLogDev"" Content=""🧪 Dev-Commits"" Tag=""i18n:chg_btn_dev"" Style=""{StaticResource PrimaryButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+              <Button x:Name=""BtnLogStable"" Content=""🏷️ Releases"" Tag=""i18n:chg_btn_stable"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,10,0""/>
+              <Button x:Name=""BtnLogRefresh"" Content=""🔄 Neu laden"" Tag=""i18n:chg_btn_refresh"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
             </StackPanel>
             <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"">
               <TextBlock x:Name=""TxtChangelogMeta"" Text="""" Style=""{StaticResource HintStyle}"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
-              <Button x:Name=""BtnLogOpenGitHub"" Content=""🌐 Auf GitHub"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
+              <Button x:Name=""BtnLogOpenGitHub"" Content=""🌐 Auf GitHub"" Tag=""i18n:chg_btn_github"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
             </StackPanel>
           </DockPanel>
         </Border>
@@ -5098,6 +5384,8 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             bool isCatalogBusy = false;
             int updateCheckSeq = 0;
             string currentChangelogMode = "dev";
+            string currentUiLang = ResolveGuiLanguage(working.Language);
+            Action<string> applyGuiLanguage = null;
 
             // Header & Nav controls
             var imgHeaderIcon = (Image)win.FindName("ImgHeaderIcon");
@@ -6539,20 +6827,21 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             {
                 if (listMsgs.SelectedItem == null) return;
                 string key = listMsgs.SelectedItem.ToString();
-                string curLang = cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : "de";
-                lblEditKey.Text = "Text bearbeiten: " + key;
+                string curLang = cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : currentUiLang;
+                lblEditKey.Text = UiTextFmt("lang_edit_key", currentUiLang, key);
                 suppressMsg = true;
                 if (curLang == "custom" && working.CustomMessages.TryGetValue(key, out string cv) && !string.IsNullOrEmpty(cv))
                     txtMsgEditor.Text = cv;
                 else
-                    txtMsgEditor.Text = GetBuiltInMessage(key, curLang == "custom" ? "de" : curLang);
+                    txtMsgEditor.Text = GetBuiltInMessage(key, curLang == "custom" ? "en" : curLang);
                 suppressMsg = false;
                 updateChatPreview();
             };
             listMsgs.SelectionChanged += delegate { loadSelectedMsg(); };
             cmbLang.SelectionChanged += delegate
             {
-                if (cmbLang.SelectedItem != null) working.Language = cmbLang.SelectedItem.ToString();
+                if (cmbLang.SelectedItem != null) working.Language = NormalizeLanguage(cmbLang.SelectedItem.ToString());
+                if (!isBindingUi && applyGuiLanguage != null) applyGuiLanguage(working.Language);
                 loadSelectedMsg();
             };
             txtMsgEditor.TextChanged += delegate
@@ -6658,9 +6947,9 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 bdChanBadge.Background = isDev ? brush(58, 43, 18) : brush(20, 50, 34);
                 bdChanBadge.BorderBrush = isDev ? brush(180, 116, 9) : brush(34, 197, 94);
                 txtChanBadge.Foreground = isDev ? brush(251, 191, 36) : brush(74, 222, 128);
-                txtChanBadge.Text = isDev ? "DEV" : "STABLE";
+                txtChanBadge.Text = UiText(isDev ? "hdr_chan_dev" : "hdr_chan_stable", currentUiLang);
                 txtHeaderVer.Text = "v" + ScriptVersion;
-                win.Title = "Plugin Center Settings — v" + ScriptVersion + " (" + (isDev ? "DEV" : "STABLE") + ")";
+                win.Title = UiTextFmt("win_title_fmt", currentUiLang, ScriptVersion, isDev ? "DEV" : "STABLE");
             };
 
             Action<string, bool> runSelfUpdateCheckAsync = delegate (string chan, bool force)
@@ -6668,8 +6957,8 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 int seq = Interlocked.Increment(ref updateCheckSeq);
                 styleUpdateBanner("unknown");
                 txtUpdBannerVer.Text = "v" + ScriptVersion + " (" + chan.ToUpperInvariant() + ")";
-                txtUpdBannerRemote.Text = "Remote-Version: wird geprüft...";
-                txtUpdResult.Text = "Verbinde mit GitHub...";
+                txtUpdBannerRemote.Text = UiText("upd_remote_checking", currentUiLang);
+                txtUpdResult.Text = UiText("upd_status_checking", currentUiLang);
                 PluginCenterSettings snap = working.Clone();
 
                 ThreadPool.QueueUserWorkItem(delegate
@@ -6683,22 +6972,22 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         {
                             styleUpdateBanner("unknown");
                             txtUpdBannerVer.Text = FormatInstalledVersionDisplay(self) + " (" + chan.ToUpperInvariant() + ")";
-                            txtUpdBannerRemote.Text = "Remote-Version: nicht erreichbar";
-                            txtUpdResult.Text = "Hinweis: " + self.RemoteError;
+                            txtUpdBannerRemote.Text = UiText("upd_remote_unreach", currentUiLang);
+                            txtUpdResult.Text = self.RemoteError;
                         }
                         else if (self.UpdateAvailable)
                         {
                             styleUpdateBanner("outdated");
                             txtUpdBannerVer.Text = FormatInstalledVersionDisplay(self) + " (" + chan.ToUpperInvariant() + ")";
-                            txtUpdBannerRemote.Text = "Remote-Version: " + FormatRemoteVersionDisplay(self);
-                            txtUpdResult.Text = "Update verfügbar! Klicke auf 'Update herunterladen'.";
+                            txtUpdBannerRemote.Text = UiTextFmt("upd_remote_fmt", currentUiLang, FormatRemoteVersionDisplay(self));
+                            txtUpdResult.Text = UiText("upd_status_outdated", currentUiLang);
                         }
                         else
                         {
                             styleUpdateBanner("ok");
                             txtUpdBannerVer.Text = FormatInstalledVersionDisplay(self) + " (" + chan.ToUpperInvariant() + ")";
-                            txtUpdBannerRemote.Text = "Remote-Version: " + FormatRemoteVersionDisplay(self);
-                            txtUpdResult.Text = "Plugin Center ist auf dem neuesten Stand.";
+                            txtUpdBannerRemote.Text = UiTextFmt("upd_remote_fmt", currentUiLang, FormatRemoteVersionDisplay(self));
+                            txtUpdResult.Text = UiText("upd_status_ok", currentUiLang);
                         }
                     }));
                 });
@@ -6906,7 +7195,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             loadChangelogAsync = delegate
             {
                 pnlChangelogList.Children.Clear();
-                txtChangelogMeta.Text = "Lade GitHub-Verlauf...";
+                txtChangelogMeta.Text = UiText("chg_loading", currentUiLang);
                 string mode = currentChangelogMode;
                 string url = mode == "dev" ? GitHubDevCommitsListUrl : GitHubReleasesListUrl;
 
@@ -6946,10 +7235,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         pnlChangelogList.Children.Clear();
                         if (!string.IsNullOrEmpty(err))
                         {
-                            txtChangelogMeta.Text = "Hinweis: " + err;
+                            txtChangelogMeta.Text = err;
                             return;
                         }
-                        txtChangelogMeta.Text = entries.Count + " Einträge (" + mode.ToUpperInvariant() + ")";
+                        txtChangelogMeta.Text = UiTextFmt("chg_loaded", currentUiLang, entries.Count, mode.ToUpperInvariant());
                         for (int i = 0; i < entries.Count; i++)
                         {
                             var row = new Border
@@ -6977,6 +7266,15 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             btnLogRefresh.Click += delegate { loadChangelogAsync(); };
             btnLogOpenGitHub.Click += delegate { openUrlSafe(currentChangelogMode == "dev" ? GitHubDevCommitsWebUrl : GitHubReleasesWebUrl); };
 
+            applyGuiLanguage = delegate (string lang)
+            {
+                currentUiLang = ResolveGuiLanguage(lang);
+                ApplyGuiLanguageToTree(win, currentUiLang);
+                applyChanBadge(working.UpdateChannel);
+                refreshLiveStatus();
+                loadSelectedMsg();
+            };
+
             // Bind UI from settings
             Action<PluginCenterSettings> bindToUi = delegate (PluginCenterSettings s)
             {
@@ -6985,10 +7283,9 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 {
                     cmbDefaultInstallChan.SelectedIndex = string.Equals(s.DefaultInstallChannel, "dev", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
                     chkAutoCloseImport.IsChecked = s.AutoCloseOnImportCopy;
-                    cmbLang.SelectedItem = s.Language ?? "de";
+                    cmbLang.SelectedItem = NormalizeLanguage(s.Language);
                     if (cmbLang.SelectedIndex < 0) cmbLang.SelectedIndex = 0;
                     if (listMsgs.SelectedIndex < 0 && listMsgs.Items.Count > 0) listMsgs.SelectedIndex = 0;
-                    loadSelectedMsg();
 
                     bool isDev = string.Equals(s.UpdateChannel, "dev", StringComparison.OrdinalIgnoreCase);
                     rbChanDev.IsChecked = isDev;
@@ -7000,11 +7297,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     chkDebug.IsChecked = s.DebugMode;
                     cmbUninstallMode.SelectedIndex = uninstallModeToIdx(s.UninstallCleanupMode);
                     chkDeleteUserVars.IsChecked = s.DeleteUserVarsOnUninstall;
-                    applyChanBadge(s.UpdateChannel);
+                    applyGuiLanguage(s.Language);
                     refreshTokenStatus();
                     refreshVarsList();
                     refreshLegacyVarBanner();
-                    refreshLiveStatus();
                 }
                 finally { isBindingUi = false; }
             };
@@ -7014,24 +7310,25 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 working = GetLoadedSettings(forceDiskReload: true).Clone();
                 lastKnownSettingsWriteUtc = File.Exists(GetSettingsFilePath()) ? File.GetLastWriteTimeUtc(GetSettingsFilePath()) : DateTime.MinValue;
                 bindToUi(working);
-                txtStatus.Text = "🔄 settings.json neu geladen.";
+                txtStatus.Text = UiText("status_reloaded", currentUiLang);
             };
 
             btnCancel.Click += delegate { win.Close(); };
             btnDefaults.Click += delegate
             {
-                if (MessageBox.Show(win, "Alle Einstellungen auf Standardwerte zurücksetzen?", "Standardwerte", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                if (MessageBox.Show(win, UiText("msg_defaults_confirm", currentUiLang), UiText("msg_defaults_title", currentUiLang), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 working = PluginCenterSettings.CreateDefaults();
+                working.Language = NormalizeLanguage(working.Language);
                 SaveSettingsWithBackup(working, createBackup: true);
                 lastKnownSettingsWriteUtc = File.Exists(GetSettingsFilePath()) ? File.GetLastWriteTimeUtc(GetSettingsFilePath()) : DateTime.MinValue;
                 bindToUi(working);
-                txtStatus.Text = "↺ Standardwerte wiederhergestellt & gespeichert.";
+                txtStatus.Text = UiText("status_defaults_saved", currentUiLang);
             };
             btnSave.Click += delegate
             {
                 working.DefaultInstallChannel = cmbDefaultInstallChan.SelectedIndex == 1 ? "dev" : "stable";
                 working.AutoCloseOnImportCopy = chkAutoCloseImport.IsChecked == true;
-                working.Language = cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : "de";
+                working.Language = NormalizeLanguage(cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : "");
                 working.UpdateChannel = rbChanDev.IsChecked == true ? "dev" : "stable";
                 working.CheckForUpdates = chkAutoUpd.IsChecked == true;
                 working.UpdateNotifyChat = chkNotifyChat.IsChecked == true;
@@ -7041,7 +7338,8 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 working.Normalize();
                 SaveSettingsWithBackup(working, createBackup: true);
                 lastKnownSettingsWriteUtc = File.Exists(GetSettingsFilePath()) ? File.GetLastWriteTimeUtc(GetSettingsFilePath()) : DateTime.MinValue;
-                txtStatus.Text = "💾 Gespeichert • " + FormatChatSafePath(GetSettingsFilePath());
+                applyGuiLanguage(working.Language);
+                txtStatus.Text = UiTextFmt("status_saved", currentUiLang, FormatChatSafePath(GetSettingsFilePath()));
             };
 
             // 1s Live-Timer & bidirectional settings.json watch
@@ -7072,6 +7370,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 isWindowClosed = true;
                 try { if (liveTimer != null) liveTimer.Stop(); } catch { }
                 lock (UiLock) { if (ActiveSettingsWindow == win) ActiveSettingsWindow = null; }
+                try { Dispatcher.CurrentDispatcher.InvokeShutdown(); } catch { }
             };
 
             selectMainTab(0);
@@ -7081,7 +7380,9 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             runSelfUpdateCheckAsync(working.UpdateChannel, false);
             refreshCatalogAsync(false);
 
-            win.ShowDialog();
+            LogDebug("Opening Plugin Center settings window.");
+            win.Show();
+            Dispatcher.Run();
         }
         catch (Exception ex)
         {

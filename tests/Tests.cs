@@ -115,6 +115,15 @@ public class MockCPHBase
     public Dictionary<string, object> args = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 }
 
+public class TestablePluginCenter : CPHInline
+{
+    public string MockOsCulture { get; set; } = "en-US";
+    protected override string GetOsCultureName() { return MockOsCulture; }
+    public string CallDetectSystemLanguage() { return DetectSystemLanguage(); }
+    public string CallResolveGuiLanguage(string lang) { return ResolveGuiLanguage(lang); }
+    public string CallUiText(string key, string lang) { return UiText(key, lang); }
+}
+
 public static class Program
 {
     private static void Assert(bool cond, string msg)
@@ -125,7 +134,7 @@ public static class Program
 
     public static int Main()
     {
-        var plugin = new CPHInline();
+        var plugin = new TestablePluginCenter();
         Assert(plugin != null, "sbot_plugin_center CPHInline instantiated");
 
         var executeMethod = typeof(CPHInline).GetMethod("Execute", BindingFlags.Public | BindingFlags.Instance);
@@ -133,6 +142,22 @@ public static class Program
 
         var saveMethod = typeof(CPHInline).GetMethod("SaveSettingsWithBackup", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
         Assert(saveMethod != null, "sbot_plugin_center SaveSettingsWithBackup() method exists");
+
+        var cases = new[]
+        {
+            new[] { "de-DE", "de" }, new[] { "en-US", "en" }, new[] { "es-ES", "es" },
+            new[] { "fr-FR", "fr" }, new[] { "pt-BR", "pt-br" }, new[] { "tr-TR", "tr" },
+            new[] { "nl-NL", "nl" }, new[] { "pl-PL", "pl" }, new[] { "ja-JP", "en" }, new[] { "", "en" }
+        };
+        foreach (var c in cases)
+        {
+            plugin.MockOsCulture = c[0];
+            Assert(plugin.CallDetectSystemLanguage() == c[1], $"OS culture '{c[0]}' -> '{c[1]}'");
+        }
+        Assert(plugin.CallResolveGuiLanguage("custom") == "en", "ResolveGuiLanguage('custom') == 'en'");
+        Assert(plugin.CallResolveGuiLanguage("unknown_xyz") == "en", "ResolveGuiLanguage(unknown) == 'en'");
+        Assert(plugin.CallUiText("btn_save", "en") == "💾 Save", "UiText('btn_save', 'en')");
+        Assert(plugin.CallUiText("btn_save", "de") == "💾 Speichern", "UiText('btn_save', 'de')");
 
         Console.WriteLine("ALL sbot_plugin_center TESTS PASSED!");
         return 0;
