@@ -8,7 +8,7 @@
   "description": "Zentraler Plugin-Manager & Installer für öffentliche und lokal/private sbot_*-Plugins inkl. plugin.catalog.json, per-Plugin-Token, GitHub-Link-Installation, Update-Prüfung und Stable/Dev-Switch.",
   "author": "neoshadow02",
   "license": "MIT",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "visibility": "public",
   "minStreamerBotVersion": "1.0.7",
   "requires": {
