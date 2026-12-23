@@ -3362,7 +3362,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     ? lowRepo.Substring(hostRepo.Length + 1)
                     : lowRepo;
             }
-            if (!StrictFolderRegex.IsMatch(themeId))
+            if (!Regex.IsMatch(themeId, @"^[a-z0-9][a-z0-9_-]{0,63}$"))
                 throw new Exception("Ungültige Theme-ID in theme.json: " + themeId);
 
             string targetThemeDir = Path.Combine(Path.Combine(GetPluginBaseDir(hostRepo), ThemesFolderName), themeId);
