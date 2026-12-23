@@ -39,6 +39,7 @@ public class CPHInline
     private const string GitHubLatestReleaseTemplate = "https://api.github.com/repos/{0}/{1}/releases/latest";
     private const string GitHubDevCommitTemplate = "https://api.github.com/repos/{0}/{1}/commits/{2}";
     private const string GitHubRawFileTemplate = "https://raw.githubusercontent.com/{0}/{1}/{2}/{3}";
+    private const string GitHubZipballTemplate = "https://api.github.com/repos/{0}/{1}/zipball/{2}";
     private const string GitHubDevCommitsListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits?sha=dev&per_page=15";
     private const string GitHubReleasesListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases?per_page=10";
     private const string GitHubDevCommitsWebUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits/dev";
@@ -52,6 +53,10 @@ public class CPHInline
     private const int MaxCatalogJsonBytes = 512 * 1024;
     private const int MaxImportDownloadBytes = 2 * 1024 * 1024;
     private const int MaxImportDecompressedBytes = 4 * 1024 * 1024;
+    private const int MaxThemeZipDownloadBytes = 32 * 1024 * 1024;
+    private const int MaxThemeZipExtractedBytes = 64 * 1024 * 1024;
+    private const string ThemesFolderName = "themes";
+    private const string ThemeManifestFileName = "theme.json";
 
     private const string LogTag = "[PluginCenter]";
     private const string PluginsRootFolderName = "plugins";
@@ -245,6 +250,7 @@ public class CPHInline
     private class PluginCatalogEntry
     {
         public int SchemaVersion { get; set; } = 1;
+        public string Type { get; set; } = "plugin";
         public string Owner { get; set; } = GitHubRepoOwner;
         public string Repo { get; set; } = "";
         public string Name { get; set; } = "";
@@ -269,6 +275,25 @@ public class CPHInline
         public string MinStreamerBotVersion { get; set; } = "1.0.7";
         public string StreamerBotVersionRange { get; set; } = ">=1.0.7 <2.0.0";
         public List<string> Tags { get; set; } = new List<string>();
+
+        public bool IsTheme()
+        {
+            return string.Equals((Type ?? "").Trim(), "theme", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public string GetThemeHostRepo()
+        {
+            if (Requires != null && Requires.Plugins != null)
+            {
+                for (int i = 0; i < Requires.Plugins.Count; i++)
+                {
+                    string dep = (Requires.Plugins[i] ?? "").Trim();
+                    if (!string.IsNullOrEmpty(dep) && StrictRepoNameRegex.IsMatch(dep))
+                        return dep;
+                }
+            }
+            return "sbot_overlay";
+        }
 
         public string GetEffectiveStreamerBotRange()
         {
@@ -316,6 +341,7 @@ public class CPHInline
                 Owner = Owner.Trim();
 
             Repo = (Repo ?? "").Trim();
+            Type = string.Equals((Type ?? "").Trim(), "theme", StringComparison.OrdinalIgnoreCase) ? "theme" : "plugin";
             if (string.IsNullOrWhiteSpace(Name)) Name = Repo;
             if (string.IsNullOrWhiteSpace(Icon)) Icon = "🧩";
             if (string.IsNullOrWhiteSpace(Category)) Category = "Utilities";
@@ -1832,6 +1858,23 @@ public class CPHInline
         }
         catch { }
 
+        // 1b. Theme-Pakete: Prüfe themes\<id>\theme.json im Host-Plugin (z. B. plugins\sbot_overlay\themes\zelda)
+        if (entry != null && entry.IsTheme())
+        {
+            try
+            {
+                string themeDir = FindInstalledThemeDirectory(entry, out string themeVersion);
+                if (!string.IsNullOrEmpty(themeDir))
+                {
+                    item.IsInstalled = true;
+                    item.LocalPluginDir = themeDir;
+                    if (string.IsNullOrWhiteSpace(item.InstalledVersion) && !string.IsNullOrWhiteSpace(themeVersion))
+                        item.InstalledVersion = themeVersion;
+                }
+            }
+            catch { }
+        }
+
         // 2. Check Streamer.bot Global Variables (unified sbot_<plugin>_* first, legacy fallback for older installations)
         try
         {
@@ -3139,8 +3182,192 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         return result;
     }
 
+    private string FindInstalledThemeDirectory(PluginCatalogEntry entry, out string themeVersion)
+    {
+        themeVersion = "";
+        if (entry == null) return "";
+        string hostRepo = entry.GetThemeHostRepo();
+        string themesRoot = Path.Combine(GetPluginBaseDir(hostRepo), ThemesFolderName);
+        if (!Directory.Exists(themesRoot)) return "";
+
+        string expectedFullRepo = (entry.GetEffectiveOwner() + "/" + (entry.Repo ?? "").Trim()).ToLowerInvariant();
+        string expectedRepoOnly = (entry.Repo ?? "").Trim().ToLowerInvariant();
+        string suffixFallback = expectedRepoOnly.StartsWith(hostRepo.ToLowerInvariant() + "_", StringComparison.Ordinal)
+            ? expectedRepoOnly.Substring(hostRepo.Length + 1)
+            : "";
+
+        string[] dirs = Directory.GetDirectories(themesRoot);
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            string mfPath = Path.Combine(dirs[i], ThemeManifestFileName);
+            if (!File.Exists(mfPath)) continue;
+            try
+            {
+                JObject obj = JObject.Parse(File.ReadAllText(mfPath, Encoding.UTF8));
+                string repoVal = (obj["repo"] != null ? obj["repo"].ToString() : "").Trim().ToLowerInvariant();
+                string idVal = (obj["id"] != null ? obj["id"].ToString() : "").Trim().ToLowerInvariant();
+                string dirName = Path.GetFileName(dirs[i]).Trim().ToLowerInvariant();
+                bool match = (!string.IsNullOrEmpty(repoVal) && (repoVal == expectedFullRepo || repoVal == expectedRepoOnly))
+                    || (!string.IsNullOrEmpty(suffixFallback) && (idVal == suffixFallback || dirName == suffixFallback));
+                if (match)
+                {
+                    themeVersion = obj["version"] != null ? obj["version"].ToString().Trim() : "";
+                    return dirs[i];
+                }
+            }
+            catch { }
+        }
+        return "";
+    }
+
+    private PackageDownloadResult DownloadThemePackage(PluginCatalogEntry entry, string channel, bool fullImport, bool forceDownload, PluginRuntimeItem state)
+    {
+        string owner = entry != null ? entry.GetEffectiveOwner() : GitHubRepoOwner;
+        string repo = entry != null ? (entry.Repo ?? "").Trim() : "";
+        string normChan = NormalizeChannel(channel);
+        string hostRepo = entry != null ? entry.GetThemeHostRepo() : "sbot_overlay";
+
+        var res = new PackageDownloadResult
+        {
+            RepoName = repo,
+            Channel = normChan,
+            FileName = "theme.zip"
+        };
+
+        if (string.IsNullOrWhiteSpace(repo) || !StrictRepoNameRegex.IsMatch(repo) || !StrictOwnerRegex.IsMatch(owner))
+        {
+            res.ErrorMessage = "Ungültiger Owner- oder Repository-Name.";
+            return res;
+        }
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "sbot_theme_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string authToken = ResolveTokenForRepo(repo, out _, owner);
+            PluginRuntimeItem checkItem = state ?? InspectLocalPluginState(entry, normChan);
+            CheckPluginRemoteStatus(checkItem, normChan, forceRefresh: true, cacheMinutes: 1);
+            if (!string.IsNullOrEmpty(checkItem.RemoteError))
+            {
+                res.ErrorMessage = checkItem.RemoteError;
+                return res;
+            }
+
+            res.DisplayVersion = checkItem.RemoteVersion;
+            res.ReleaseUrl = checkItem.RemoteReleaseUrl;
+
+            if (!forceDownload && !fullImport && checkItem.IsInstalled && !checkItem.UpdateAvailable)
+            {
+                res.Success = true;
+                res.UpToDate = true;
+                return res;
+            }
+
+            string gitRef = checkItem.RemoteTagOrRef;
+            string zipUrl = string.Format(CultureInfo.InvariantCulture, GitHubZipballTemplate, owner, repo, Uri.EscapeDataString(gitRef));
+            byte[] zipBytes = HttpGetBytesStrict(zipUrl, MaxThemeZipDownloadBytes, DownloadTimeoutMs, authToken);
+
+            Directory.CreateDirectory(tempDir);
+            string extractRoot = Path.GetFullPath(tempDir);
+            if (!extractRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                extractRoot += Path.DirectorySeparatorChar;
+
+            long totalExtracted = 0;
+            using (var ms = new MemoryStream(zipBytes))
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                foreach (ZipArchiveEntry ze in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(ze.Name)) continue; // directory entry
+                    string normalized = ze.FullName.Replace('\\', '/').TrimStart('/');
+                    int slashIdx = normalized.IndexOf('/');
+                    if (slashIdx < 0 || slashIdx >= normalized.Length - 1) continue;
+                    string relPath = normalized.Substring(slashIdx + 1);
+                    if (relPath.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) || relPath.StartsWith(".github/", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string destPath = Path.GetFullPath(Path.Combine(extractRoot, relPath.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!destPath.StartsWith(extractRoot, StringComparison.OrdinalIgnoreCase))
+                        throw new Exception("Unsicherer Pfad im Theme-Archiv blockiert.");
+
+                    totalExtracted += ze.Length;
+                    if (totalExtracted > MaxThemeZipExtractedBytes)
+                        throw new Exception("Theme-Archiv überschreitet das maximale Entpack-Limit.");
+
+                    string destDir = Path.GetDirectoryName(destPath);
+                    if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
+                    using (Stream src = ze.Open())
+                    using (FileStream dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        src.CopyTo(dst);
+                }
+            }
+
+            string themeId = "";
+            string extractedThemeJson = Path.Combine(tempDir, ThemeManifestFileName);
+            if (File.Exists(extractedThemeJson))
+            {
+                JObject tj = JObject.Parse(File.ReadAllText(extractedThemeJson, Encoding.UTF8));
+                themeId = (tj["id"] != null ? tj["id"].ToString() : "").Trim().ToLowerInvariant();
+            }
+            if (string.IsNullOrEmpty(themeId))
+            {
+                string lowRepo = repo.ToLowerInvariant();
+                themeId = lowRepo.StartsWith(hostRepo.ToLowerInvariant() + "_", StringComparison.Ordinal)
+                    ? lowRepo.Substring(hostRepo.Length + 1)
+                    : lowRepo;
+            }
+            if (!StrictFolderRegex.IsMatch(themeId))
+                throw new Exception("Ungültige Theme-ID in theme.json: " + themeId);
+
+            string targetThemeDir = Path.Combine(Path.Combine(GetPluginBaseDir(hostRepo), ThemesFolderName), themeId);
+            Directory.CreateDirectory(targetThemeDir);
+
+            // Copy extracted files into plugins\<hostRepo>\themes\<themeId>
+            string[] extractedFiles = Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories);
+            for (int fi = 0; fi < extractedFiles.Length; fi++)
+            {
+                string rel = extractedFiles[fi].Substring(extractRoot.Length);
+                string dstFile = Path.Combine(targetThemeDir, rel);
+                string dstSubDir = Path.GetDirectoryName(dstFile);
+                if (!string.IsNullOrEmpty(dstSubDir)) Directory.CreateDirectory(dstSubDir);
+                File.Copy(extractedFiles[fi], dstFile, true);
+            }
+
+            // Cache plugin.catalog.json in plugin data dir if present
+            string extractedCatalog = Path.Combine(tempDir, PluginManifestFileName);
+            if (File.Exists(extractedCatalog))
+            {
+                try
+                {
+                    string mfPath = Path.Combine(GetPluginDataDir(repo, owner), PluginManifestFileName);
+                    AtomicWriteUtf8(mfPath, File.ReadAllText(extractedCatalog, Encoding.UTF8));
+                }
+                catch { }
+            }
+
+            SyncPluginPostDownloadState(entry, checkItem, normChan);
+
+            res.Success = true;
+            res.FilePath = targetThemeDir;
+            res.PayloadText = "";
+            CPH.LogInfo($"{LogTag} Installed/Updated theme {owner}/{repo} ({res.DisplayVersion}) -> {targetThemeDir}");
+            return res;
+        }
+        catch (Exception ex)
+        {
+            res.ErrorMessage = SanitizeLogText(ex.Message);
+            CPH.LogError($"{LogTag} DownloadThemePackage({owner}/{repo}) failed: {res.ErrorMessage}");
+            return res;
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
     private PackageDownloadResult DownloadPluginPackage(PluginCatalogEntry entry, string channel, bool fullImport, bool forceDownload, PluginRuntimeItem state)
     {
+        if (entry != null && entry.IsTheme())
+            return DownloadThemePackage(entry, channel, fullImport, forceDownload, state);
         string owner = entry != null ? entry.GetEffectiveOwner() : GitHubRepoOwner;
         string repo = entry != null ? (entry.Repo ?? "").Trim() : "";
         string normChan = NormalizeChannel(channel);
@@ -3401,7 +3628,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
     {
         if (string.IsNullOrWhiteSpace(host)) return false;
         string h = host.Trim().ToLowerInvariant();
-        return h == "api.github.com" || h == "raw.githubusercontent.com" || h == "github.com" || h.EndsWith(".githubusercontent.com");
+        return h == "api.github.com" || h == "raw.githubusercontent.com" || h == "github.com" || h == "codeload.github.com" || h.EndsWith(".githubusercontent.com");
     }
 
     private static string ValidateReleaseUrl(string rawUrl, string owner, string repoName)
@@ -3477,9 +3704,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         string currentUrl = url;
         string token = (authToken ?? "").Trim();
 
-        // Pakete und Pruefsummen nie cachen, damit sie immer frisch sind
+        // Pakete, Theme-ZIPs und Pruefsummen nie cachen, damit sie immer frisch sind
         bool cacheable = !url.EndsWith(".sb", StringComparison.OrdinalIgnoreCase)
-            && !url.EndsWith(Sha256SumsFileName, StringComparison.Ordinal);
+            && !url.EndsWith(Sha256SumsFileName, StringComparison.Ordinal)
+            && url.IndexOf("/zipball/", StringComparison.OrdinalIgnoreCase) < 0;
         string cacheKey = url + "|" + token.GetHashCode();
         HttpCacheEntry hit = null;
         if (cacheable)
@@ -5796,7 +6024,10 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                 }
 
                 isCatalogBusy = true;
-                string modeName = fullImport ? "import.sb (Neuinstallation)" : "update.sb (Update)";
+                bool isThemePkg = entry.IsTheme();
+                string modeName = isThemePkg
+                    ? (fullImport ? "Theme-ZIP (Installation)" : "Theme-ZIP (Update)")
+                    : (fullImport ? "import.sb (Neuinstallation)" : "update.sb (Update)");
                 txtStatus.Text = "⬇️ Lade " + entry.Name + " [" + channel.ToUpperInvariant() + "] " + modeName + "...";
 
                 ThreadPool.QueueUserWorkItem(delegate
@@ -5821,22 +6052,34 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                             return;
                         }
 
-                        bool copied = false;
-                        try { Clipboard.SetText(res.PayloadText); copied = true; } catch { }
-
-                        string stepHint = fullImport
-                            ? "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Import' klicken\n3. Core-Action öffnen → 'Find Refs' → 'Save and Compile'"
-                            : "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Overwrite Existing' aktivieren → 'Import'\n3. Core-Action öffnen → 'Save and Compile'";
-
                         bool isSelfPkg = string.Equals(entry.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase);
-                        string msg = (copied ? "✅ " + res.FileName + " wurde verifiziert (SHA-256) und in die Zwischenablage kopiert!\n\n" : "✅ " + res.FileName + " wurde gespeichert!\n\n")
-                            + "Plugin: " + entry.Name + " (" + res.DisplayVersion + " • " + res.Channel.ToUpperInvariant() + ")\n"
-                            + "Datei: " + FormatChatSafePath(res.FilePath) + "\n\n"
-                            + stepHint
-                            + (isSelfPkg ? "\n\nℹ️ Da sich Plugin Center selbst aktualisiert, wird dieses Fenster danach automatisch geschlossen." : "");
+                        if (entry.IsTheme())
+                        {
+                            string themeMsg = "✅ Theme wurde direkt installiert/aktualisiert!\n\n"
+                                + "Theme: " + entry.Name + " (" + res.DisplayVersion + " • " + res.Channel.ToUpperInvariant() + ")\n"
+                                + "Ordner: " + FormatChatSafePath(res.FilePath) + "\n\n"
+                                + "Du kannst das Theme jetzt direkt im Overlay Theme-Switcher (" + entry.GetThemeHostRepo() + ") auswählen.";
+                            txtStatus.Text = "✅ Theme " + entry.Name + " (" + res.DisplayVersion + ") installiert.";
+                            MessageBox.Show(win, themeMsg, entry.Name + " — Theme installiert", MessageBoxButton.OK, MessageBoxImage.Information);
+                        }
+                        else
+                        {
+                            bool copied = false;
+                            try { Clipboard.SetText(res.PayloadText); copied = true; } catch { }
 
-                        txtStatus.Text = "✅ " + entry.Name + " (" + res.DisplayVersion + ") bereit zum Import in Streamer.bot.";
-                        MessageBox.Show(win, msg, entry.Name + " — Bereit zum Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                            string stepHint = fullImport
+                                ? "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Import' klicken\n3. Core-Action öffnen → 'Find Refs' → 'Save and Compile'"
+                                : "1. In Streamer.bot oben links auf 'Import' klicken\n2. Strg+V einfügen → 'Overwrite Existing' aktivieren → 'Import'\n3. Core-Action öffnen → 'Save and Compile'";
+
+                            string msg = (copied ? "✅ " + res.FileName + " wurde verifiziert (SHA-256) und in die Zwischenablage kopiert!\n\n" : "✅ " + res.FileName + " wurde gespeichert!\n\n")
+                                + "Plugin: " + entry.Name + " (" + res.DisplayVersion + " • " + res.Channel.ToUpperInvariant() + ")\n"
+                                + "Datei: " + FormatChatSafePath(res.FilePath) + "\n\n"
+                                + stepHint
+                                + (isSelfPkg ? "\n\nℹ️ Da sich Plugin Center selbst aktualisiert, wird dieses Fenster danach automatisch geschlossen." : "");
+
+                            txtStatus.Text = "✅ " + entry.Name + " (" + res.DisplayVersion + ") bereit zum Import in Streamer.bot.";
+                            MessageBox.Show(win, msg, entry.Name + " — Bereit zum Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                        }
 
                         // Only close the window on Self-Update (other plugins can be installed/updated while keeping Plugin Center open)
                         if (isSelfPkg)
@@ -6153,6 +6396,20 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     var badges = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
                     DockPanel.SetDock(badges, Dock.Right);
 
+                    if (e.IsTheme())
+                    {
+                        badges.Children.Add(new Border
+                        {
+                            Background = brush(18, 48, 56),
+                            BorderBrush = brush(34, 211, 238),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(9),
+                            Padding = new Thickness(6, 1, 6, 1),
+                            Margin = new Thickness(0, 0, 5, 0),
+                            ToolTip = "Theme-Paket für " + e.GetThemeHostRepo() + " (direkter ZIP-Install/Update)",
+                            Child = new TextBlock { Text = "🎨 THEME", Foreground = brush(103, 232, 249), FontSize = 10, FontWeight = FontWeights.Bold }
+                        });
+                    }
                     if (it.IsPrivate)
                     {
                         badges.Children.Add(new Border
@@ -6309,24 +6566,43 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         btnUpd.Click += delegate { runPluginDownload(capturedItem.Entry, capturedItem.ActiveChannel, false, true); };
                         btnBar.Children.Add(btnUpd);
 
-                        if (!string.IsNullOrEmpty(e.OpenGuiAction) && !string.Equals(e.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+                        string effectiveGuiAction = e.OpenGuiAction;
+                        if (string.IsNullOrEmpty(effectiveGuiAction) && e.IsTheme())
                         {
+                            string hostRepo = e.GetThemeHostRepo();
+                            for (int hi = 0; hi < catalogItems.Count; hi++)
+                            {
+                                if (catalogItems[hi] != null && catalogItems[hi].Entry != null &&
+                                    string.Equals(catalogItems[hi].Entry.Repo, hostRepo, StringComparison.OrdinalIgnoreCase) &&
+                                    !string.IsNullOrEmpty(catalogItems[hi].Entry.OpenGuiAction))
+                                {
+                                    effectiveGuiAction = catalogItems[hi].Entry.OpenGuiAction;
+                                    break;
+                                }
+                            }
+                            if (string.IsNullOrEmpty(effectiveGuiAction) && string.Equals(hostRepo, "sbot_overlay", StringComparison.OrdinalIgnoreCase))
+                                effectiveGuiAction = "[Overlay Suite] - Settings GUI - Open GUI";
+                        }
+
+                        if (!string.IsNullOrEmpty(effectiveGuiAction) && !string.Equals(e.Repo, GitHubRepoName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string capturedGuiAction = effectiveGuiAction;
                             var btnGui = new Button
                             {
-                                Content = "⚙️ GUI",
+                                Content = e.IsTheme() ? "🎨 Theme-GUI" : "⚙️ GUI",
                                 Style = (Style)win.FindResource("DarkButton"),
                                 Padding = new Thickness(8, 4, 8, 4),
                                 FontSize = 11.5,
                                 Margin = new Thickness(0, 0, 6, 4),
-                                ToolTip = "Öffnet " + e.OpenGuiAction
+                                ToolTip = "Öffnet " + capturedGuiAction
                             };
                             btnGui.Click += delegate
                             {
                                 try
                                 {
-                                    if (!IsSafeGuiAction(capturedItem.Entry.OpenGuiAction)) throw new Exception("Unzulässige GUI-Action im Manifest.");
-                                    CPH.RunAction(capturedItem.Entry.OpenGuiAction, true);
-                                    txtStatus.Text = "⚙️ Öffne " + capturedItem.Entry.Name + " Settings-GUI...";
+                                    if (!IsSafeGuiAction(capturedGuiAction)) throw new Exception("Unzulässige GUI-Action im Manifest.");
+                                    CPH.RunAction(capturedGuiAction, true);
+                                    txtStatus.Text = "⚙️ Öffne " + capturedItem.Entry.Name + " GUI...";
                                 }
                                 catch (Exception ex)
                                 {
