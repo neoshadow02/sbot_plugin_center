@@ -5603,28 +5603,23 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 
       <!-- TAB 6: CHANGELOG -->
       <Grid x:Name=""TabPanel5"" Visibility=""Collapsed"">
-        <Grid.RowDefinitions>
-          <RowDefinition Height=""Auto""/>
-          <RowDefinition Height=""12""/>
-          <RowDefinition Height=""*""/>
-        </Grid.RowDefinitions>
-        <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
-          <DockPanel>
-            <StackPanel Orientation=""Horizontal"">
-              <Button x:Name=""BtnLogDev"" Content=""🧪 Dev-Commits"" Tag=""i18n:chg_btn_dev"" Style=""{StaticResource PrimaryButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
-              <Button x:Name=""BtnLogStable"" Content=""🏷️ Releases"" Tag=""i18n:chg_btn_stable"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,10,0""/>
-              <Button x:Name=""BtnLogRefresh"" Content=""🔄 Neu laden"" Tag=""i18n:chg_btn_refresh"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
-            </StackPanel>
-            <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"">
-              <TextBlock x:Name=""TxtChangelogMeta"" Text="""" Style=""{StaticResource HintStyle}"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
-              <Button x:Name=""BtnLogOpenGitHub"" Content=""🌐 Auf GitHub"" Tag=""i18n:chg_btn_github"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
-            </StackPanel>
+        <Border Style=""{StaticResource CardStyle}"">
+          <DockPanel LastChildFill=""True"">
+            <DockPanel DockPanel.Dock=""Top"" Margin=""0,0,0,8"">
+              <TextBlock Text=""📜 LETZTE FIXES &amp; ÄNDERUNGEN (GITHUB)"" Foreground=""#D7C2FF"" FontWeight=""Bold"" FontSize=""12.5"" VerticalAlignment=""Center""/>
+              <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"">
+                <Button x:Name=""BtnLogDev"" Content=""🧪 Dev-Commits"" Tag=""i18n:chg_btn_dev"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+                <Button x:Name=""BtnLogStable"" Content=""📦 Releases"" Tag=""i18n:chg_btn_stable"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,10,0""/>
+                <Button x:Name=""BtnLogRefresh"" Content=""🔄 Aktualisieren"" Tag=""i18n:chg_btn_refresh"" Style=""{StaticResource DarkButton}"" Padding=""10,5"" Margin=""0,0,6,0""/>
+                <Button x:Name=""BtnLogOpenGitHub"" Content=""🌐 Auf GitHub öffnen"" Tag=""i18n:chg_btn_github"" Style=""{StaticResource DarkButton}"" Padding=""10,5""/>
+              </StackPanel>
+            </DockPanel>
+            <Border DockPanel.Dock=""Top"" Height=""1"" Background=""#30303E"" Margin=""0,0,0,10""/>
+            <TextBlock x:Name=""TxtChangelogMeta"" DockPanel.Dock=""Top"" Text=""Klicke auf „Aktualisieren“ oder wechsle die Ansicht, um die letzten Fixes aus GitHub zu laden."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
+            <ScrollViewer VerticalScrollBarVisibility=""Auto"" HorizontalScrollBarVisibility=""Disabled"">
+              <StackPanel x:Name=""PnlChangelogList"" Margin=""0,0,4,0""/>
+            </ScrollViewer>
           </DockPanel>
-        </Border>
-        <Border Grid.Row=""2"" Style=""{StaticResource CardStyle}"">
-          <ScrollViewer VerticalScrollBarVisibility=""Auto"">
-            <StackPanel x:Name=""PnlChangelogList""/>
-          </ScrollViewer>
         </Border>
       </Grid>
     </Grid>
@@ -7521,10 +7516,13 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         pnlChangelogList.Children.Clear();
                         if (!string.IsNullOrEmpty(err))
                         {
-                            txtChangelogMeta.Text = err;
+                            string srcErr = mode == "dev" ? "neoshadow02/sbot_plugin_center (Branch: dev)" : "neoshadow02/sbot_plugin_center (Releases)";
+                            txtChangelogMeta.Text = "Quelle: " + srcErr + "  •  Fehler beim Laden";
+                            pnlChangelogList.Children.Add(new Border { Background = brush(54, 25, 31), BorderBrush = brush(142, 42, 54), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 10, 12, 10), Child = new TextBlock { Text = "Changelog konnte nicht geladen werden: " + err, Foreground = brush(255, 180, 180), TextWrapping = TextWrapping.Wrap, FontSize = 12.5 } });
                             return;
                         }
-                        txtChangelogMeta.Text = UiTextFmt("chg_loaded", currentUiLang, entries.Count, mode.ToUpperInvariant());
+                        string srcLabel = mode == "dev" ? "neoshadow02/sbot_plugin_center (Branch: dev)" : "neoshadow02/sbot_plugin_center (Releases)";
+                        txtChangelogMeta.Text = "Quelle: " + srcLabel + "  •  " + entries.Count + " Einträge  •  Stand: " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
                         for (int i = 0; i < entries.Count; i++)
                         {
                             string shaOrTag = entries[i].Item1 ?? "";
@@ -7574,8 +7572,17 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     }));
                 });
             };
-            btnLogDev.Click += delegate { currentChangelogMode = "dev"; btnLogDev.Style = (Style)win.FindResource("PrimaryButton"); btnLogStable.Style = (Style)win.FindResource("DarkButton"); loadChangelogAsync(); };
-            btnLogStable.Click += delegate { currentChangelogMode = "stable"; btnLogStable.Style = (Style)win.FindResource("PrimaryButton"); btnLogDev.Style = (Style)win.FindResource("DarkButton"); loadChangelogAsync(); };
+            Action styleLogModeButtons = delegate
+            {
+                bool isDev = currentChangelogMode == "dev";
+                btnLogDev.BorderBrush = isDev ? brush(145, 70, 255) : brush(62, 62, 84);
+                btnLogDev.Foreground = isDev ? brush(215, 194, 255) : brush(236, 236, 245);
+                btnLogStable.BorderBrush = !isDev ? brush(34, 197, 94) : brush(62, 62, 84);
+                btnLogStable.Foreground = !isDev ? brush(74, 222, 128) : brush(236, 236, 245);
+            };
+            styleLogModeButtons();
+            btnLogDev.Click += delegate { currentChangelogMode = "dev"; styleLogModeButtons(); loadChangelogAsync(); };
+            btnLogStable.Click += delegate { currentChangelogMode = "stable"; styleLogModeButtons(); loadChangelogAsync(); };
             btnLogRefresh.Click += delegate { loadChangelogAsync(); };
             btnLogOpenGitHub.Click += delegate { openUrlSafe(currentChangelogMode == "dev" ? GitHubDevCommitsWebUrl : GitHubReleasesWebUrl); };
 
