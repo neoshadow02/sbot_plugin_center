@@ -3220,6 +3220,81 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
         return "";
     }
 
+    private static void ExtractThemeZipViaReflection(byte[] zipBytes, string extractRoot, long maxExtractedBytes)
+    {
+        // Runtime-Auflösung von System.IO.Compression.ZipArchive, damit keine extra Assembly-Referenz in Streamer.bot nötig ist
+        Type zipArchiveType = Type.GetType("System.IO.Compression.ZipArchive, System.IO.Compression", false)
+            ?? Type.GetType("System.IO.Compression.ZipArchive, System.IO.Compression, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089", false);
+        Type zipModeType = Type.GetType("System.IO.Compression.ZipArchiveMode, System.IO.Compression", false)
+            ?? Type.GetType("System.IO.Compression.ZipArchiveMode, System.IO.Compression, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089", false);
+
+        if (zipArchiveType == null || zipModeType == null)
+        {
+            try
+            {
+                Assembly asm = Assembly.Load("System.IO.Compression, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+                if (asm != null)
+                {
+                    zipArchiveType = asm.GetType("System.IO.Compression.ZipArchive", false);
+                    zipModeType = asm.GetType("System.IO.Compression.ZipArchiveMode", false);
+                }
+            }
+            catch { }
+        }
+        if (zipArchiveType == null || zipModeType == null)
+            throw new Exception("System.IO.Compression.ZipArchive konnte nicht geladen werden.");
+
+        object readMode = Enum.Parse(zipModeType, "Read");
+        long totalExtracted = 0;
+
+        using (var ms = new MemoryStream(zipBytes))
+        {
+            object archive = Activator.CreateInstance(zipArchiveType, new object[] { ms, readMode });
+            try
+            {
+                PropertyInfo entriesProp = zipArchiveType.GetProperty("Entries");
+                System.Collections.IEnumerable entries = entriesProp != null ? entriesProp.GetValue(archive, null) as System.Collections.IEnumerable : null;
+                if (entries == null) return;
+
+                foreach (object ze in entries)
+                {
+                    if (ze == null) continue;
+                    Type zeType = ze.GetType();
+                    string name = zeType.GetProperty("Name").GetValue(ze, null) as string;
+                    if (string.IsNullOrEmpty(name)) continue; // directory entry
+
+                    string fullName = zeType.GetProperty("FullName").GetValue(ze, null) as string ?? "";
+                    string normalized = fullName.Replace('\\', '/').TrimStart('/');
+                    int slashIdx = normalized.IndexOf('/');
+                    if (slashIdx < 0 || slashIdx >= normalized.Length - 1) continue;
+                    string relPath = normalized.Substring(slashIdx + 1);
+                    if (relPath.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) || relPath.StartsWith(".github/", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string destPath = Path.GetFullPath(Path.Combine(extractRoot, relPath.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!destPath.StartsWith(extractRoot, StringComparison.OrdinalIgnoreCase))
+                        throw new Exception("Unsicherer Pfad im Theme-Archiv blockiert.");
+
+                    long entryLen = Convert.ToInt64(zeType.GetProperty("Length").GetValue(ze, null), CultureInfo.InvariantCulture);
+                    totalExtracted += entryLen;
+                    if (totalExtracted > maxExtractedBytes)
+                        throw new Exception("Theme-Archiv überschreitet das maximale Entpack-Limit.");
+
+                    string destDir = Path.GetDirectoryName(destPath);
+                    if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
+                    using (Stream src = (Stream)zeType.GetMethod("Open", Type.EmptyTypes).Invoke(ze, null))
+                    using (FileStream dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        src.CopyTo(dst);
+                }
+            }
+            finally
+            {
+                IDisposable disp = archive as IDisposable;
+                if (disp != null) disp.Dispose();
+            }
+        }
+    }
+
     private PackageDownloadResult DownloadThemePackage(PluginCatalogEntry entry, string channel, bool fullImport, bool forceDownload, PluginRuntimeItem state)
     {
         string owner = entry != null ? entry.GetEffectiveOwner() : GitHubRepoOwner;
@@ -3271,35 +3346,7 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
             if (!extractRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
                 extractRoot += Path.DirectorySeparatorChar;
 
-            long totalExtracted = 0;
-            using (var ms = new MemoryStream(zipBytes))
-            using (var archive = new ZipArchive(ms, ZipArchiveMode.Read))
-            {
-                foreach (ZipArchiveEntry ze in archive.Entries)
-                {
-                    if (string.IsNullOrEmpty(ze.Name)) continue; // directory entry
-                    string normalized = ze.FullName.Replace('\\', '/').TrimStart('/');
-                    int slashIdx = normalized.IndexOf('/');
-                    if (slashIdx < 0 || slashIdx >= normalized.Length - 1) continue;
-                    string relPath = normalized.Substring(slashIdx + 1);
-                    if (relPath.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) || relPath.StartsWith(".github/", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    string destPath = Path.GetFullPath(Path.Combine(extractRoot, relPath.Replace('/', Path.DirectorySeparatorChar)));
-                    if (!destPath.StartsWith(extractRoot, StringComparison.OrdinalIgnoreCase))
-                        throw new Exception("Unsicherer Pfad im Theme-Archiv blockiert.");
-
-                    totalExtracted += ze.Length;
-                    if (totalExtracted > MaxThemeZipExtractedBytes)
-                        throw new Exception("Theme-Archiv überschreitet das maximale Entpack-Limit.");
-
-                    string destDir = Path.GetDirectoryName(destPath);
-                    if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
-                    using (Stream src = ze.Open())
-                    using (FileStream dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                        src.CopyTo(dst);
-                }
-            }
+            ExtractThemeZipViaReflection(zipBytes, extractRoot, MaxThemeZipExtractedBytes);
 
             string themeId = "";
             string extractedThemeJson = Path.Combine(tempDir, ThemeManifestFileName);
