@@ -7527,21 +7527,48 @@ Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                         txtChangelogMeta.Text = UiTextFmt("chg_loaded", currentUiLang, entries.Count, mode.ToUpperInvariant());
                         for (int i = 0; i < entries.Count; i++)
                         {
-                            var row = new Border
+                            string shaOrTag = entries[i].Item1 ?? "";
+                            string dateStr = entries[i].Item2 ?? "";
+                            string title = entries[i].Item3 ?? "";
+                            bool isDev = mode == "dev";
+                            string badgeText = isDev ? "COMMIT" : "RELEASE";
+                            string lowerT = title.ToLowerInvariant();
+                            if (isDev)
                             {
-                                Background = brush(23, 23, 30),
-                                BorderBrush = brush(50, 50, 66),
-                                BorderThickness = new Thickness(1),
-                                CornerRadius = new CornerRadius(5),
-                                Padding = new Thickness(10, 7, 10, 7),
-                                Margin = new Thickness(0, 0, 0, 6),
-                                Child = new TextBlock
-                                {
-                                    Text = "[" + entries[i].Item1 + "]  " + entries[i].Item3 + "  (" + entries[i].Item2 + ")",
-                                    Foreground = brush(224, 224, 240),
-                                    TextWrapping = TextWrapping.Wrap
-                                }
-                            };
+                                if (lowerT.StartsWith("fix") || lowerT.Contains("bugfix") || lowerT.Contains("hotfix")) badgeText = "FIX";
+                                else if (lowerT.StartsWith("feat") || lowerT.StartsWith("add ")) badgeText = "FEAT";
+                                else if (lowerT.StartsWith("chore") || lowerT.StartsWith("refactor") || lowerT.StartsWith("docs")) badgeText = "CHORE";
+                            }
+                            SolidColorBrush bBg = brush(34, 34, 46);
+                            SolidColorBrush bBd = brush(78, 78, 102);
+                            SolidColorBrush bFg = brush(210, 210, 228);
+                            if (badgeText == "FIX") { bBg = brush(20, 50, 34); bBd = brush(34, 197, 94); bFg = brush(74, 222, 128); }
+                            else if (badgeText == "FEAT" || badgeText == "RELEASE") { bBg = brush(46, 34, 72); bBd = brush(145, 70, 255); bFg = brush(196, 155, 255); }
+
+                            var row = new Border { Background = brush(23, 23, 30), BorderBrush = brush(50, 50, 66), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8) };
+                            var stack = new StackPanel();
+                            var topDock = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 6) };
+
+                            string openUrl = isDev ? GitHubDevCommitsWebUrl : GitHubReleasesWebUrl;
+                            var btnOpen = new Button { Content = "↗ GitHub", Style = (Style)win.FindResource("DarkButton"), Padding = new Thickness(10, 3, 10, 3), FontSize = 11.5 };
+                            btnOpen.Click += delegate { openUrlSafe(openUrl); };
+                            DockPanel.SetDock(btnOpen, Dock.Right);
+                            topDock.Children.Add(btnOpen);
+
+                            var leftMeta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                            var badge = new Border { Background = bBg, BorderBrush = bBd, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 8, 0) };
+                            badge.Child = new TextBlock { Text = badgeText, Foreground = bFg, FontSize = 10.5, FontWeight = FontWeights.Bold };
+                            leftMeta.Children.Add(badge);
+                            if (!string.IsNullOrEmpty(shaOrTag))
+                                leftMeta.Children.Add(new TextBlock { Text = shaOrTag, Foreground = brush(167, 139, 250), FontFamily = new FontFamily("Consolas"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+                            if (!string.IsNullOrEmpty(dateStr))
+                                leftMeta.Children.Add(new TextBlock { Text = dateStr, Foreground = brush(140, 140, 165), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                            DockPanel.SetDock(leftMeta, Dock.Left);
+                            topDock.Children.Add(leftMeta);
+
+                            stack.Children.Add(topDock);
+                            stack.Children.Add(new TextBlock { Text = title, Foreground = brush(240, 240, 248), FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+                            row.Child = stack;
                             pnlChangelogList.Children.Add(row);
                         }
                     }));
